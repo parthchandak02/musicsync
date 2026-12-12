@@ -14,6 +14,7 @@ listening stats. Your keys and tokens never leave your machine.
   when you start it, after a Preview that lists every change.
 - **Stats from day one.** Top artists and songs, plays logged every 30 minutes, likes and playlist
   history kept for your own charts later.
+- **Official APIs.** Spotify Web API and YouTube Data API v3, each with your own app keys.
 
 ## What you need
 
@@ -66,24 +67,30 @@ sudo systemctl enable --now musicsync
 2. Settings › Basic Information: paste the Client ID and secret into Setup. Sign in.
 3. Syncing someone else's account: add their email under User Management (up to 5 people).
 
-**YouTube Music** (about 3 minutes, on a computer)
+**YouTube Music** (about 5 minutes)
 
-Recommended: browser headers. YouTube Music currently refuses Google sign-in (OAuth) tokens for
-many accounts with "HTTP 400 Request contains an invalid argument"
-([ytmusicapi#813](https://github.com/sigma67/ytmusicapi/issues/813)); its maintainer recommends
-browser headers.
-1. Open music.youtube.com signed in (a private window works; close it afterwards without signing out).
-2. DevTools (F12) › Network, filter `browse`, click Library on the page.
-3. Click a POST `browse` request. Chrome / Edge: right-click › Copy › Copy request headers.
-   Firefox: Headers › Request Headers › Raw, select all, copy.
-4. Paste into Setup. musicsync makes a real library call before saving and only shows
-   Connected when it works. The headers work like your signed-in browser and last as long as
-   that sign-in does (usually months).
+YouTube Music has no public API, but its library is made of ordinary YouTube objects: liked songs
+are the "Liked Music" playlist, and its playlists are YouTube playlists. musicsync uses the
+official **YouTube Data API v3** with your own Google sign-in.
+1. Google Cloud console: turn on YouTube Data API v3 in a project.
+2. Set up the consent screen (Audience: External) and **publish** it, or the sign-in ends after 7 days.
+3. Create an OAuth client of type **TVs and Limited Input devices** (Desktop or Web clients are refused).
+4. Paste its ID and secret into Setup, open Google's page and enter the code shown.
 
-Other way, Google sign-in: turn on YouTube Data API v3 in a Google Cloud project, publish its
-consent screen (otherwise sign-in ends after 7 days), create an OAuth client of type **TVs and
-Limited Input devices** (Desktop or Web clients are refused), paste its ID and secret into Setup
-and enter the code on Google's page. If Setup then says "Needs attention", use headers.
+The Data API has a free daily quota of 10,000 units (resets at midnight Pacific). Reading your
+library costs a few units; a like or a playlist song costs 50; a search costs 100. musicsync
+counts every call, stops at 9,000 and continues the next day, so about 150 YouTube changes happen
+per day. A big first sync can take a few days; Preview tells you roughly how many. To keep searches
+rare, Spotify songs are first matched against your own YouTube Music library (likes and every
+playlist), and YouTube songs are found on Spotify with Spotify's free search.
+
+Optional, **listening history**: paste request headers copied from music.youtube.com (DevTools ›
+Network, filter `browse`, copy a POST request's headers) and Stats also logs what you play on
+YouTube Music. This uses the unofficial
+[ytmusicapi](https://github.com/sigma67/ytmusicapi); the headers can expire, and syncing never
+needs them. (Signing in to that unofficial API with Google is currently refused for many accounts:
+[ytmusicapi#813](https://github.com/sigma67/ytmusicapi/issues/813). That is why the sync uses the
+official API.)
 
 Then on Home: **Preview sync**, check the list, **Sync now**. From then on it runs daily.
 
@@ -147,15 +154,19 @@ To move to a new server, copy the data folder and `.env`.
 
 ## How matching works
 
-Each song is searched on the other service and scored on title (ignoring "Remastered", "feat." and
-the like), artists and length. A score of 0.82 or more is added; 0.6 to 0.82 goes to Review; lower
-is skipped and searched again after 30 days. Up to 700 new songs are looked up per run, so a big
-library catches up over a few days. Results are remembered, so each song is searched once.
+Each song is looked up on the other service and scored on title (ignoring "Remastered", "feat." and
+the like), artists and length. Spotify songs are compared with your own YouTube Music library first
+and only searched on YouTube when they are not in it. A score of 0.82 or more is added; 0.6 to 0.82
+goes to Review; lower is skipped and searched again after 30 days. Up to 1,500 new songs are looked
+up per run (fewer on the YouTube side, within the daily quota), so a big library catches up over a
+few days. Results are remembered, so each song is searched once.
 
 ## Limits
 
-- YouTube Music has no official API; this uses [ytmusicapi](https://github.com/sigma67/ytmusicapi),
-  which can break when YouTube changes things. Updating usually fixes it.
+- YouTube Music has no official API of its own. Syncing uses the official YouTube Data API, whose
+  daily quota allows about 150 changes a day. Optional listening history uses the unofficial
+  ytmusicapi and can break when YouTube changes things.
+- YouTube Music listening history is only kept with the optional headers; Spotify's is always kept.
 - Spotify's personal (Development Mode) apps allow up to 5 users and need Premium on the owner.
 - Local files and podcasts are skipped.
 

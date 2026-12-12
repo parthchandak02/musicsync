@@ -1,39 +1,86 @@
-"""YouTube Music through ytmusicapi. Two ways in:
+"""YouTube Music through the official YouTube Data API v3.
 
-* Browser headers (recommended): request headers copied from music.youtube.com. Works like the
-  signed-in browser; never logged. This is what ytmusicapi's maintainer recommends.
-* Google sign-in (OAuth, device code with your own "TVs and Limited Input devices" client): scoped to
-  YouTube and revocable, but YouTube Music currently refuses OAuth tokens for many accounts
-  ("HTTP 400 Request contains an invalid argument", sigma67/ytmusicapi#813), so it is the second choice.
+YouTube Music has no public API of its own, but its library lives in ordinary YouTube objects:
+liked songs are the "LM" playlist (and liking a video is videos.rate), and YouTube Music playlists
+are YouTube playlists. So the sync uses the official API with your own Google sign-in (device
+code, "TVs and Limited Input devices" client, scope youtube). It is reliable and revocable.
 
-After connecting, a real library call is made; the result is stored as "ytm_check" and the
-Setup page only says Connected when it worked.
+The catch is the daily quota of 10,000 units (resets at midnight Pacific): a list call costs 1, a
+like, a playlist insert or a new playlist 50, a search 100. Every call is counted in "ytm_quota";
+the sync stops at STOP_AT and the rest continues the next day.
+
+To keep searches rare, a Spotify song is first matched against your own YouTube Music library
+(liked songs and every playlist, already loaded). Only songs not in it need a search.
+
+Browser headers copied from music.youtube.com are an optional extra (ytmusicapi, unofficial):
+used for listening history on the stats page, and for free searches when they work. The daily
+sync never needs them.
 """
 from __future__ import annotations
 
 import json
+import re
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
-from ytmusicapi import LikeStatus, OAuthCredentials, YTMusic, setup
+import httpx
 
-from . import db
+from . import db, matching
 
-SKIP_PLAYLISTS = {"LM", "SE"}  # Liked Music, Episodes for later
+API = "https://www.googleapis.com/youtube/v3/"
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+DAILY = 10_000
+STOP_AT = 9_000          # leave room for retries and the plays job
+LIST, WRITE, SEARCH = 1, 50, 100
+LIKED = "LM"             # Liked Music
 
 
 class YTMError(RuntimeError):
     pass
 
 
-def oauth_creds(con) -> OAuthCredentials:
+class QuotaOut(YTMError):
+    """The daily YouTube quota (our safety margin) is used up."""
+
+
+# --- quota ------------------------------------------------------------------------------------
+def _quota_day() -> str:
+    return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+
+
+def quota(con) -> dict:
+    q = db.get(con, "ytm_quota") or {}
+    if q.get("day") != _quota_day():
+        q = {"day": _quota_day(), "used": 0}
+    return q
+
+
+def quota_left(con) -> int:
+    return max(0, STOP_AT - quota(con)["used"])
+
+
+def _spend(con, units: int) -> None:
+    q = quota(con)
+    q["used"] += units
+    db.put(con, "ytm_quota", q)
+
+
+# --- Google sign-in (device code) -------------------------------------------------------------
+def _app(con) -> dict:
     c = db.get(con, "ytm_app") or {}
     if not c.get("client_id") or not c.get("client_secret"):
         raise YTMError("Google OAuth client not set")
-    return OAuthCredentials(client_id=c["client_id"], client_secret=c["client_secret"])
+    return c
 
 
 def start_device_login(con) -> dict:
-    code = oauth_creds(con).get_code()
+    c = _app(con)
+    r = httpx.post("https://oauth2.googleapis.com/device/code", timeout=20,
+                   data={"client_id": c["client_id"], "scope": "https://www.googleapis.com/auth/youtube"})
+    if r.status_code != 200:
+        raise YTMError(f"Google refused the client: {r.json().get('error_description') or r.text[:200]}")
+    code = r.json()
     db.put(con, "ytm_pending", {**code, "started": time.time()})
     return code
 
@@ -43,7 +90,11 @@ def finish_device_login(con) -> bool:
     pend = db.get(con, "ytm_pending")
     if not pend:
         return False
-    tok = oauth_creds(con).token_from_code(pend["device_code"])
+    c = _app(con)
+    r = httpx.post(TOKEN_URL, timeout=20, data={
+        "client_id": c["client_id"], "client_secret": c["client_secret"], "device_code": pend["device_code"],
+        "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
+    tok = r.json()
     if "access_token" not in tok:
         return False
     tok["expires_at"] = int(time.time()) + int(tok.get("expires_in", 3600))
@@ -52,115 +103,297 @@ def finish_device_login(con) -> bool:
     return True
 
 
-def save_browser_headers(con, headers_raw: str) -> None:
-    cfg = setup(filepath=None, headers_raw=headers_raw.replace("\r\n", "\n").replace("\r", "\n").strip())
-    db.put(con, "ytm_auth", {"kind": "browser", "headers": json.loads(cfg)})
+def _token(con, force=False) -> str:
+    auth = db.get(con, "ytm_auth")
+    if not auth or auth.get("kind") != "oauth":
+        raise YTMError("YouTube Music is not connected")
+    tok = auth["token"]
+    if force or tok.get("expires_at", 0) < time.time() + 60:
+        c = _app(con)
+        r = httpx.post(TOKEN_URL, timeout=20, data={
+            "client_id": c["client_id"], "client_secret": c["client_secret"],
+            "refresh_token": tok["refresh_token"], "grant_type": "refresh_token"})
+        if r.status_code != 200:
+            raise YTMError(f"Google sign-in expired or was revoked ({r.json().get('error', r.status_code)}); sign in again")
+        d = r.json()
+        tok.update(access_token=d["access_token"], expires_at=int(time.time()) + int(d.get("expires_in", 3600)))
+        db.put(con, "ytm_auth", auth)
+    return tok["access_token"]
 
 
 def check(con) -> dict:
-    """One read-only library call. Stores and returns {"ok", "error", "at"}."""
+    """One read-only Data API call (1 unit). Stores and returns {"ok", "error", "at"}."""
     try:
-        y = YTM(con)
-        y.yt.get_library_playlists(limit=1)
-        y.close()
+        api = DataAPI(con)
+        try:
+            api.call("GET", "channels", LIST, {"part": "id", "mine": "true"})
+        finally:
+            api.close()
         res = {"ok": True, "error": None, "at": time.time()}
     except Exception as e:  # noqa: BLE001 - shown on Setup
-        msg = " ".join(str(e).split())[:200]
-        res = {"ok": False, "error": msg, "at": time.time()}
+        res = {"ok": False, "error": " ".join(str(e).split())[:200], "at": time.time()}
     db.put(con, "ytm_check", res)
     return res
 
 
-def client(con) -> YTMusic:
-    auth = db.get(con, "ytm_auth")
-    if not auth:
-        raise YTMError("YouTube Music is not connected")
-    if auth["kind"] == "browser":
-        return YTMusic(auth=auth["headers"])
-    yt = YTMusic(auth=dict(auth["token"]), oauth_credentials=oauth_creds(con))
-    return yt
+class DataAPI:
+    def __init__(self, con):
+        self.con = con
+        self.http = httpx.Client(timeout=30)
+
+    def close(self):
+        self.http.close()
+
+    def call(self, method, path, cost, params=None, body=None):
+        if quota(self.con)["used"] + cost > STOP_AT:
+            raise QuotaOut("YouTube daily limit reached")
+        _spend(self.con, cost)
+        force = False
+        for attempt in range(3):
+            r = self.http.request(method, API + path, params=params, json=body,
+                                  headers={"Authorization": "Bearer " + _token(self.con, force)})
+            if r.status_code == 401 and not force:
+                force = True
+                continue
+            if r.status_code in (500, 503) and attempt < 2:
+                time.sleep(2 + attempt * 3)
+                continue
+            break
+        if r.status_code >= 400:
+            try:
+                err = r.json()["error"]
+                reason = (err.get("errors") or [{}])[0].get("reason", "")
+                msg = err.get("message", "")
+            except Exception:  # noqa: BLE001
+                reason, msg = "", r.text[:200]
+            if reason in ("quotaExceeded", "dailyLimitExceeded"):
+                q = quota(self.con)
+                q["used"] = max(q["used"], DAILY)
+                db.put(self.con, "ytm_quota", q)
+                raise QuotaOut("YouTube daily limit reached")
+            raise YTMError(f"YouTube API {r.status_code} {reason}: {re.sub(r'<[^>]+>', '', msg)[:200]}")
+        return r.json() if r.content else {}
+
+    def pages(self, path, params):
+        params = {**params, "maxResults": 50}
+        while True:
+            j = self.call("GET", path, LIST, params)
+            yield from j.get("items", [])
+            if not j.get("nextPageToken"):
+                return
+            params["pageToken"] = j["nextPageToken"]
 
 
-def persist_refreshed_token(con, yt: YTMusic) -> None:
-    """ytmusicapi refreshes the access token in memory; keep the newest one."""
-    auth = db.get(con, "ytm_auth")
-    tok = getattr(getattr(yt, "_token", None), "as_dict", None)
-    if auth and auth["kind"] == "oauth" and callable(tok):
-        d = tok()
-        if d.get("access_token") and d.get("access_token") != auth["token"].get("access_token"):
-            auth["token"].update(d)
-            db.put(con, "ytm_auth", auth)
+# --- turning a YouTube video into a song ------------------------------------------------------
+_DUR = re.compile(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?")
+_CHANNEL_NOISE = re.compile(r"\s*-\s*Topic$|VEVO$|\s+Official$", re.I)
+
+
+def _duration_ms(iso: str | None) -> int | None:
+    m = _DUR.fullmatch(iso or "")
+    if not m or not any(m.groups()):
+        return None
+    d, h, mi, s = (int(x or 0) for x in m.groups())
+    return ((d * 24 + h) * 3600 + mi * 60 + s) * 1000
+
+
+def from_video(v: dict) -> dict:
+    """Songs uploaded by labels ("Provided to YouTube by …") carry title, artists and album in the
+    description; for music videos the artist is the channel or the part before " - "."""
+    sn = v.get("snippet") or {}
+    title = sn.get("title") or ""
+    channel = _CHANNEL_NOISE.sub("", sn.get("channelTitle") or "").strip()
+    desc = sn.get("description") or ""
+    artists, album, kind = [], None, "video"
+    if desc.startswith("Provided to YouTube by"):
+        parts = [p.strip() for p in desc.split("\n\n")]
+        if len(parts) > 1 and " · " in parts[1]:
+            bits = [b.strip() for b in parts[1].split(" · ")]
+            title, artists = bits[0] or title, [b for b in bits[1:] if b]
+        if len(parts) > 2 and parts[2] and not parts[2].startswith(("℗", "©", "Released on")):
+            album = parts[2]
+        kind = "song"
+    if not artists:
+        left, sep, right = title.partition(" - ")
+        if sep and right.strip() and not matching._DASH.match(" - " + right):
+            artists = [left.strip()] + ([channel] if channel and matching.clean(channel) != matching.clean(left) else [])
+            title = right.strip()
+        else:
+            artists = [channel] if channel else []
+    thumbs = sn.get("thumbnails") or {}
+    img = (thumbs.get("high") or thumbs.get("medium") or thumbs.get("default") or {}).get("url")
+    return {
+        "id": v["id"],
+        "title": title,
+        "artists": artists,
+        "album": album,
+        "duration_ms": _duration_ms((v.get("contentDetails") or {}).get("duration")),
+        "extra": {k: x for k, x in {"video_type": kind, "image": img}.items() if x},
+    }
 
 
 def norm(t: dict) -> dict | None:
+    """A ytmusicapi result (browser headers) as a song."""
     vid = t.get("videoId")
     if not vid:
         return None
     album = t.get("album") or {}
-    thumbs = t.get("thumbnails") or []
     dur = t.get("duration_seconds")
-    return {
-        "id": vid,
-        "title": t.get("title") or "",
-        "artists": [a.get("name") for a in (t.get("artists") or []) if a.get("name")],
-        "album": album.get("name") if isinstance(album, dict) else None,
-        "duration_ms": int(dur * 1000) if dur else None,
-        "extra": {k: v for k, v in {
-            "video_type": t.get("videoType"),
-            "image": thumbs[-1]["url"] if thumbs else None,
-            "explicit": t.get("isExplicit"),
-        }.items() if v is not None},
-    }
+    return {"id": vid, "title": t.get("title") or "",
+            "artists": [a.get("name") for a in (t.get("artists") or []) if a.get("name")],
+            "album": album.get("name") if isinstance(album, dict) else None,
+            "duration_ms": int(dur * 1000) if dur else None, "extra": {"video_type": t.get("videoType")}}
 
 
+# --- optional browser headers -----------------------------------------------------------------
+def save_browser_headers(con, headers_raw: str) -> None:
+    from ytmusicapi import setup
+    cfg = setup(filepath=None, headers_raw=headers_raw.replace("\r\n", "\n").replace("\r", "\n").strip())
+    db.put(con, "ytm_headers", json.loads(cfg))
+
+
+def headers_client(con):
+    h = db.get(con, "ytm_headers")
+    if not h:
+        return None
+    from ytmusicapi import YTMusic
+    return YTMusic(auth=h)
+
+
+def check_headers(con) -> dict:
+    try:
+        headers_client(con).get_history()
+        res = {"ok": True, "error": None, "at": time.time()}
+    except Exception as e:  # noqa: BLE001
+        res = {"ok": False, "error": " ".join(str(e).split())[:200], "at": time.time()}
+    db.put(con, "ytm_headers_check", res)
+    return res
+
+
+def migrate_settings(con) -> None:
+    """Earlier versions kept browser headers in ytm_auth."""
+    auth = db.get(con, "ytm_auth")
+    if auth and auth.get("kind") == "browser":
+        db.put(con, "ytm_headers", auth["headers"])
+        db.delete(con, "ytm_auth")
+        db.delete(con, "ytm_check")
+
+
+# --- the library ------------------------------------------------------------------------------
 class YTM:
-    def __init__(self, con):
+    """Your YouTube Music library through the Data API. Reads are cached for the run, so the
+    whole library (likes + playlists) is loaded once and also used for local matching."""
+
+    def __init__(self, con, allow_search=True):
         self.con = con
-        self.yt = client(con)
+        self.api = DataAPI(con)
+        self.allow_search = allow_search      # previews never spend 100-unit searches
+        self._items: dict[str, list[dict]] = {}
+        self._lists: list[dict] | None = None
+        self._index = None
+        self._hdr = None
+        self._hdr_tried = False
 
     def close(self):
-        persist_refreshed_token(self.con, self.yt)
+        self.api.close()
 
-    def liked(self):
-        data = self.yt.get_liked_songs(limit=None)
-        for t in data.get("tracks", []):
-            n = norm(t)
-            if n:
-                yield n
+    def _details(self, ids: list[str]) -> list[dict]:
+        """Songs for video ids, from the local cache where known (videos.list costs 1 per 50)."""
+        known, missing = {}, []
+        for vid in ids:
+            t = db.track(self.con, "ytm", vid)
+            if t and t.get("duration_ms") and t.get("artists"):
+                known[vid] = {k: t[k] for k in ("id", "title", "artists", "album", "duration_ms")}
+            else:
+                missing.append(vid)
+        for i in range(0, len(missing), 50):
+            j = self.api.call("GET", "videos", LIST, {"part": "snippet,contentDetails", "id": ",".join(missing[i:i + 50]),
+                                                      "maxResults": 50})
+            for v in j.get("items", []):
+                t = from_video(v)
+                db.upsert_track(self.con, "ytm", t)
+                known[v["id"]] = t
+        self.con.commit()
+        return [known[v] for v in ids if v in known]   # deleted / private videos drop out
 
-    def playlists(self):
-        for p in self.yt.get_library_playlists(limit=None):
-            if p.get("playlistId") in SKIP_PLAYLISTS or not p.get("playlistId"):
-                continue
-            yield p
-
-    def playlist(self, playlist_id):
-        p = self.yt.get_playlist(playlist_id, limit=None)
-        return p, [n for n in (norm(t) for t in p.get("tracks", [])) if n]
-
-    def history(self):
-        return self.yt.get_history()
-
-    def search_songs(self, q: str, limit=10):
-        out = []
-        for r in self.yt.search(q, filter="songs", limit=limit):
-            n = norm(r)
-            if n:
-                out.append(n)
+    def _playlist_ids(self, pid) -> list[str]:
+        seen, out = set(), []
+        for it in self.api.pages("playlistItems", {"part": "contentDetails", "playlistId": pid}):
+            vid = (it.get("contentDetails") or {}).get("videoId")
+            if vid and vid not in seen:
+                seen.add(vid)
+                out.append(vid)
         return out
 
+    def items(self, pid) -> list[dict]:
+        if pid not in self._items:
+            self._items[pid] = self._details(self._playlist_ids(pid))
+            self._index = None
+        return self._items[pid]
+
+    def liked(self):
+        return list(self.items(LIKED))   # newest first, like Spotify
+
+    def playlists(self):
+        if self._lists is None:
+            self._lists = [{"playlistId": p["id"], "title": p["snippet"]["title"], "owned": True}
+                           for p in self.api.pages("playlists", {"part": "snippet", "mine": "true"})]
+        return self._lists
+
+    def playlist(self, playlist_id):
+        meta = next((p for p in self.playlists() if p["playlistId"] == playlist_id), {"owned": True})
+        return meta, self.items(playlist_id)
+
+    def load_library(self):
+        self.liked()
+        for p in self.playlists():
+            self.items(p["playlistId"])
+
+    def local_candidates(self, src: dict) -> list[dict]:
+        """Songs in your own library that share an artist or a title with src (free)."""
+        if self._index is None:
+            self._index = {}
+            for items in self._items.values():
+                for t in items:
+                    for k in [matching.clean(a) for a in t["artists"]] + [matching.clean(t["title"])]:
+                        if k:
+                            self._index.setdefault(k, {})[t["id"]] = t
+        cands = {}
+        for k in [matching.clean(a) for a in src["artists"]] + [matching.clean(src["title"])]:
+            cands.update(self._index.get(k, {}))
+        return list(cands.values())
+
+    def search_songs(self, q: str, limit=10):
+        if not self._hdr_tried:
+            self._hdr_tried = True
+            try:
+                self._hdr = headers_client(self.con)
+            except Exception:  # noqa: BLE001
+                self._hdr = None
+        if self._hdr is not None:
+            try:
+                return [n for n in (norm(r) for r in self._hdr.search(q, filter="songs", limit=limit)) if n]
+            except Exception:  # noqa: BLE001 - fall back to the official search
+                self._hdr = None
+        if not self.allow_search:
+            raise QuotaOut("preview does not spend YouTube searches")
+        j = self.api.call("GET", "search", SEARCH, {"part": "id", "q": q, "type": "video", "videoCategoryId": "10",
+                                                    "maxResults": limit})
+        ids = [i["id"]["videoId"] for i in j.get("items", []) if i.get("id", {}).get("videoId")]
+        return self._details(ids)
+
     def like(self, video_id):
-        self.yt.rate_song(video_id, LikeStatus.LIKE)
+        self.api.call("POST", "videos/rate", WRITE, {"id": video_id, "rating": "like"})
 
     def create_playlist(self, name, description=""):
-        pid = self.yt.create_playlist(name, description, privacy_status="PRIVATE")
-        if not isinstance(pid, str):
-            raise YTMError(f"create_playlist failed: {str(pid)[:200]}")
-        return pid
+        j = self.api.call("POST", "playlists", WRITE, {"part": "snippet,status"},
+                          {"snippet": {"title": name, "description": description}, "status": {"privacyStatus": "private"}})
+        return j["id"]
 
-    def add_to_playlist(self, playlist_id, video_ids):
-        ids = list(video_ids)
-        for i in range(0, len(ids), 50):
-            res = self.yt.add_playlist_items(playlist_id, ids[i:i + 50], duplicates=False)
-            if isinstance(res, dict) and res.get("status") not in (None, "STATUS_SUCCEEDED"):
-                raise YTMError(f"add_playlist_items: {str(res)[:200]}")
+    def add_one(self, playlist_id, video_id):
+        self.api.call("POST", "playlistItems", WRITE, {"part": "snippet"},
+                      {"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}})
+
+    def history(self):
+        c = headers_client(self.con)
+        return c.get_history() if c else []

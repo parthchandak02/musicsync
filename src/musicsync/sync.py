@@ -12,9 +12,10 @@ import traceback
 
 from . import db, matching
 from .spotify import Spotify
-from .ytm import YTM
+from . import ytm as ytm_mod
+from .ytm import YTM, QuotaOut, YTMError
 
-MAX_SEARCHES = 700     # new song lookups per run; the rest continue tomorrow
+MAX_SEARCHES = 1500    # new song lookups per run; the rest continue tomorrow
 MAX_WRITES = 1500      # safety cap on changes per run
 
 
@@ -33,6 +34,7 @@ class Run:
         self.searches = 0
         self.writes = 0
         self.notes: list[str] = []
+        self.quota_out = False   # YouTube's daily limit reached: YouTube changes wait for tomorrow
 
     def count(self, key, n=1):
         self.counts[key] = self.counts.get(key, 0) + n
@@ -52,7 +54,11 @@ def _match(run: Run, from_service, src, sp, ytm):
         if run.searches >= MAX_SEARCHES:
             raise Budget()
         run.searches += 1
-    other, status = matching.find(run.con, from_service, src, sp, ytm)
+    try:
+        other, status = matching.find(run.con, from_service, src, sp, ytm)
+    except QuotaOut:
+        run.quota_out = run.quota_out or not run.dry
+        return None, "pending"      # not cached: looked up on a later day
     run.con.commit()
     return other, status
 
@@ -88,6 +94,29 @@ def _was_removed_like(con, service, track_id) -> bool:
     return bool(r and r["removed_at"])
 
 
+def _ytm_write(run: Run, fn, *args) -> bool:
+    """One YouTube write (50 quota units). False when the daily limit is reached: it waits for tomorrow."""
+    run.count("ytm_planned")
+    if run.quota_out:
+        run.count("ytm_pending")
+        return False
+    if run.dry:
+        return True
+    try:
+        fn(*args)
+    except QuotaOut:
+        run.quota_out = True
+        run.count("ytm_pending")
+        return False
+    except YTMError as e:
+        run.count("ytm_failed")
+        if len(run.notes) < 20:
+            run.notes.append(f"YouTube refused one change: {e}"[:200])
+        return False
+    run.count("ytm_done")
+    return True
+
+
 def sync_likes(run: Run, sp: Spotify, ytm: YTM):
     from datetime import datetime
     sp_tracks, sp_when = [], {}
@@ -95,36 +124,40 @@ def sync_likes(run: Run, sp: Spotify, ytm: YTM):
         sp_tracks.append(t)
         if added:
             sp_when[t["id"]] = datetime.fromisoformat(added.replace("Z", "+00:00")).timestamp()
-    yt_tracks = list(ytm.liked())
+    yt_tracks = ytm.liked()
     sp_ids = record_likes(run.con, "spotify", sp_tracks, sp_when)
     yt_ids = record_likes(run.con, "ytm", yt_tracks)
     run.count("spotify_likes", len(sp_ids))
     run.count("ytm_likes", len(yt_ids))
 
     to_ytm, to_sp = [], []
-    # oldest first, so the other side ends up in roughly the same order
-    for t in reversed(sp_tracks):
-        other, status = _match(run, "spotify", t, sp, ytm)
-        if not other:
-            run.count(f"likes_{status}")
-            continue
-        if other in yt_ids or _was_removed_like(run.con, "ytm", other):
-            continue
-        to_ytm.append((t, other))
+    # YouTube -> Spotify first: Spotify searches are free, and every pair found there saves a
+    # YouTube search below. Oldest first, so the other side ends up in roughly the same order.
     for t in reversed(yt_tracks):
         other, status = _match(run, "ytm", t, sp, ytm)
         if not other:
             run.count(f"likes_{status}")
             continue
+        run.count("likes_matched")
         if other in sp_ids or _was_removed_like(run.con, "spotify", other):
             continue
         to_sp.append((t, other))
+    for t in reversed(sp_tracks):
+        other, status = _match(run, "spotify", t, sp, ytm)
+        if not other:
+            run.count(f"likes_{status}")
+            continue
+        run.count("likes_matched")
+        if other in yt_ids or _was_removed_like(run.con, "ytm", other):
+            continue
+        to_ytm.append((t, other))
 
     for t, vid in to_ytm:
         if not _write_ok(run):
             break
+        if not _ytm_write(run, ytm.like, vid):
+            continue
         if not run.dry:
-            ytm.like(vid)
             run.con.execute("INSERT INTO likes (service, track_id, first_seen, by_sync) VALUES ('ytm',?,?,1) "
                             "ON CONFLICT DO UPDATE SET removed_at=NULL", (vid, db.now()))
         run.action("like", "ytm", "likes", vid, f"{t['title']} — {', '.join(t['artists'])}", not run.dry)
@@ -226,64 +259,71 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
         for t in yt_items:
             db.upsert_track(con, "ytm", t)
 
-        # create the missing side
-        if sid is None or yid is None:
-            target = "ytm" if yid is None else "spotify"
-            if not _write_ok(run):
-                continue
-            new_id = None
-            if not run.dry:
-                desc = "Kept in sync with Spotify by musicsync" if target == "ytm" else "Kept in sync with YouTube Music by musicsync"
-                new_id = ytm.create_playlist(name, desc) if target == "ytm" else sp.create_playlist(name, desc)["id"]
-                if target == "ytm":
-                    yid = new_id
-                else:
-                    sid = new_id
-                con.execute("INSERT INTO playlist_links (spotify_id, ytm_id, name, created) VALUES (?,?,?,?)", (sid, yid, name, now))
-            run.action("playlist_create", target, new_id, None, name, not run.dry)
-            run.count(f"playlists_created_on_{target}")
-
         sp_set = {t["id"] for t in sp_items}
         yt_set = {t["id"] for t in yt_items}
         sp_before = _last_snapshot(con, "spotify", sid) if sid else set()
         yt_before = _last_snapshot(con, "ytm", yid) if yid else set()
 
-        add_yt, add_sp = [], []
-        try:
-            for t in sp_items:
-                other, status = _match(run, "spotify", t, sp, ytm)
-                if not other:
-                    run.count(f"playlist_{status}")
-                elif other not in yt_set and other not in yt_before and other not in add_yt:
-                    add_yt.append(other)
-                    run.action("playlist_add", "ytm", yid, other, f"{name}: {t['title']} — {', '.join(t['artists'])}", not run.dry)
-            for t in yt_items:
-                other, status = _match(run, "ytm", t, sp, ytm)
-                if not other:
-                    run.count(f"playlist_{status}")
-                elif other not in sp_set and other not in sp_before and other not in add_sp:
-                    add_sp.append(other)
-                    run.action("playlist_add", "spotify", sid, other, f"{name}: {t['title']} — {', '.join(t['artists'])}", not run.dry)
-        finally:
+        add_yt, add_sp = [], []   # (id, label)
+        for t in sp_items:
+            other, status = _match(run, "spotify", t, sp, ytm)
+            if not other:
+                run.count(f"playlist_{status}")
+            elif other not in yt_set and other not in yt_before and other not in {a for a, _ in add_yt}:
+                add_yt.append((other, f"{name}: {t['title']} — {', '.join(t['artists'])}"))
+        for t in yt_items:
+            other, status = _match(run, "ytm", t, sp, ytm)
+            if not other:
+                run.count(f"playlist_{status}")
+            elif other not in sp_set and other not in sp_before and other not in {a for a, _ in add_sp}:
+                add_sp.append((other, f"{name}: {t['title']} — {', '.join(t['artists'])}"))
+
+        # create the missing side, only when there is something to put in it
+        if sid is None or yid is None:
+            target = "ytm" if yid is None else "spotify"
+            if not (add_yt if target == "ytm" else add_sp):
+                run.count("playlists_without_songs")
+                continue
+            if not _write_ok(run):
+                continue
+            desc = "Kept in sync with Spotify by musicsync" if target == "ytm" else "Kept in sync with YouTube Music by musicsync"
+            new_id = None
+            if target == "ytm":
+                made = []
+                if not _ytm_write(run, lambda: made.append(ytm.create_playlist(name, desc))):
+                    run.count("ytm_pending", len(add_yt))   # its songs wait too
+                    run.count("ytm_planned", len(add_yt))
+                    continue
+                new_id = yid = made[0] if made else None
+            elif not run.dry:
+                new_id = sid = sp.create_playlist(name, desc)["id"]
             if not run.dry:
-                if add_yt and yid:
-                    if _write_ok(run, len(add_yt)):
-                        ytm.add_to_playlist(yid, add_yt)
-                    else:
-                        add_yt = []
-                if add_sp and sid:
-                    if _write_ok(run, len(add_sp)):
-                        sp.add_to_playlist(sid, add_sp)
-                    else:
-                        add_sp = []
-            run.count("added_to_ytm_playlists", len(add_yt))
-            run.count("added_to_spotify_playlists", len(add_sp))
-            if not run.dry:
-                if sid:
-                    _snapshot(con, "spotify", sid, [t["id"] for t in sp_items] + add_sp)
-                if yid:
-                    _snapshot(con, "ytm", yid, [t["id"] for t in yt_items] + add_yt)
-            con.commit()
+                con.execute("INSERT INTO playlist_links (spotify_id, ytm_id, name, created) VALUES (?,?,?,?)", (sid, yid, name, now))
+            run.action("playlist_create", target, new_id, None, name, not run.dry)
+            run.count(f"playlists_created_on_{target}")
+
+        done_yt, done_sp = [], []
+        for vid, label in add_yt:
+            if not _write_ok(run):
+                break
+            if _ytm_write(run, ytm.add_one, yid, vid):
+                done_yt.append(vid)
+                run.action("playlist_add", "ytm", yid, vid, label, not run.dry)
+        for tid, label in add_sp:
+            if not _write_ok(run):
+                break
+            done_sp.append(tid)
+            run.action("playlist_add", "spotify", sid, tid, label, not run.dry)
+        if done_sp and not run.dry:
+            sp.add_to_playlist(sid, done_sp)
+        run.count("added_to_ytm_playlists", len(done_yt))
+        run.count("added_to_spotify_playlists", len(done_sp))
+        if not run.dry:
+            if sid:
+                _snapshot(con, "spotify", sid, [t["id"] for t in sp_items] + done_sp)
+            if yid:
+                _snapshot(con, "ytm", yid, [t["id"] for t in yt_items] + done_yt)
+        con.commit()
     run.count("playlists_synced", len(pairs))
 
 
@@ -294,12 +334,21 @@ def run_sync(dry_run: bool = False) -> int:
         ytm = None
         try:
             sp = Spotify(con)
-            ytm = YTM(con)
+            ytm = YTM(con, allow_search=not dry_run)
+            used_before = ytm_mod.quota(con)["used"]
             try:
+                ytm.load_library()
+                reads = ytm_mod.quota(con)["used"] - used_before
                 sync_likes(run, sp, ytm)
                 sync_playlists(run, sp, ytm)
             except Budget:
                 run.notes.append(f"looked up {MAX_SEARCHES} new songs; the rest continue next run")
+            except QuotaOut:
+                run.quota_out = True
+                run.notes.append("YouTube's daily limit was reached while reading your library; the sync continues tomorrow")
+                reads = ytm_mod.quota(con)["used"] - used_before
+            run.count("ytm_quota_used", ytm_mod.quota(con)["used"] - used_before)
+            _quota_notes(run, reads)
             run.finish("ok")
         except Exception as e:  # noqa: BLE001 - logged in the run row
             run.finish("error", f"{type(e).__name__}: {e}\n{traceback.format_exc()[-2000:]}")
@@ -308,6 +357,23 @@ def run_sync(dry_run: bool = False) -> int:
             if ytm:
                 ytm.close()
         return run.id
+
+
+def _quota_notes(run: Run, reads: int):
+    c = run.counts
+    planned, done, waiting = c.get("ytm_planned", 0), c.get("ytm_done", 0), c.get("ytm_pending", 0)
+    lookups = c.get("likes_pending", 0) + c.get("playlist_pending", 0)
+    if run.dry:
+        units = planned * ytm_mod.WRITE + lookups * (ytm_mod.SEARCH + ytm_mod.WRITE + 1)
+        per_day = max(1000, ytm_mod.STOP_AT - max(reads, 100) * 2)
+        days = -(-units // per_day) if units else 0
+        c["ytm_days"] = days
+        if planned or lookups:
+            run.notes.append(f"YouTube Music: {planned} changes ready, {lookups} songs still to look up on YouTube. "
+                             f"At YouTube's daily limit that is about {max(days, 1)} day{'s' if days > 1 else ''} of syncing.")
+    elif waiting or lookups:
+        run.notes.append(f"{done} of {planned} YouTube Music changes done; the rest continue tomorrow (YouTube's daily limit)."
+                         + (f" {lookups} songs still to look up." if lookups else ""))
 
 
 def poll_plays() -> int:
@@ -334,11 +400,11 @@ def poll_plays() -> int:
                     newest = max(newest, int(ts * 1000))
                 if newest:
                     db.put(con, "spotify_played_after", newest)
-            if db.get(con, "ytm_auth"):
-                ytm = YTM(con)
+            hdr = ytm_mod.headers_client(con) if db.get(con, "ytm_headers") else None
+            if hdr:
                 today = datetime.now(timezone.utc).astimezone().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
                 from .ytm import norm as ynorm
-                for h in ytm.history():
+                for h in hdr.get_history():
                     if (h.get("played") or "").lower() != "today":
                         continue
                     t = ynorm(h)

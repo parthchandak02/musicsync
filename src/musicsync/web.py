@@ -25,8 +25,8 @@ TZ = config.TZ
 
 @asynccontextmanager
 async def lifespan(_app):
-    with db.db():
-        pass  # create / migrate the database
+    with db.db() as con:
+        ytm.migrate_settings(con)  # create / migrate the database
     if config.SCHEDULER:
         jobs.start_scheduler()
     yield
@@ -178,6 +178,10 @@ def status(con):
         "ytm_check": db.get(con, "ytm_check") if yt_auth else None,
         "ytm_ok": bool(yt_auth) and (db.get(con, "ytm_check") or {}).get("ok", False),
         "ytm_pending": db.get(con, "ytm_pending"),
+        "ytm_quota": ytm.quota(con),
+        "ytm_quota_stop": ytm.STOP_AT,
+        "headers": bool(db.get(con, "ytm_headers")),
+        "headers_check": db.get(con, "ytm_headers_check"),
     }
 
 
@@ -371,22 +375,21 @@ def ytm_check():
 
 @app.post("/setup/ytm-headers")
 def ytm_headers(headers: str = Form(...)):
+    """Optional extra (listening history). Kept only when YouTube Music accepts them."""
     with db.db() as con:
-        previous = db.get(con, "ytm_auth")
+        previous = db.get(con, "ytm_headers")
         try:
             ytm.save_browser_headers(con, headers)
         except Exception as e:  # noqa: BLE001
             return back_with(f"Those headers could not be read: {str(e)[:150]}")
-        res = ytm.check(con)
+        res = ytm.check_headers(con)
         if not res["ok"]:
             if previous:
-                db.put(con, "ytm_auth", previous)
+                db.put(con, "ytm_headers", previous)
+                ytm.check_headers(con)
             else:
-                db.delete(con, "ytm_auth")
-            if previous:
-                ytm.check(con)
-            else:
-                db.delete(con, "ytm_check")
+                db.delete(con, "ytm_headers")
+                db.delete(con, "ytm_headers_check")
             return back_with(f"YouTube Music refused those headers: {res['error'][:150]}")
     return RedirectResponse("/setup", status_code=303)
 
@@ -399,6 +402,9 @@ def disconnect(service: str = Form(...)):
                 db.delete(con, k)
         elif service == "ytm":
             for k in ("ytm_auth", "ytm_pending", "ytm_check"):
+                db.delete(con, k)
+        elif service == "headers":
+            for k in ("ytm_headers", "ytm_headers_check"):
                 db.delete(con, k)
         elif service == "spotify_app":
             for k in ("spotify_app", "spotify_token", "spotify_user"):

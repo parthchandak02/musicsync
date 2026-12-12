@@ -28,7 +28,7 @@
 <button class="btn" name="dry" value="1">{{ icon('eye') }}Preview</button>
 {% endif %}
 </form>
-{% if first %}<small>Preview lists every change first. Nothing is ever removed or unliked.</small>{% endif %}
+{% if first %}<small>Preview lists every change first. Nothing is ever removed or unliked. YouTube allows about 150 changes a day, so a big first sync takes a few days.</small>{% endif %}
 {% endif %}
 </div>
 </section>
@@ -39,7 +39,7 @@
 {% for r in runs %}{% set s = r.summary|fromjson %}
 <li><a href="/runs/{{ r.id }}">
 <span class="grow"><b>{{ r.started|when }}</b>
-<small>{% if r.status=='error' %}Stopped with an error{% elif r.status=='running' %}Running{% else %}{{ (s.get('liked_on_ytm',0) + s.get('liked_on_spotify',0))|n('like') }} · {{ (s.get('added_to_ytm_playlists',0) + s.get('added_to_spotify_playlists',0))|n('playlist song') }}{% endif %}</small></span>
+<small>{% if r.status=='error' %}Stopped with an error{% elif r.status=='running' %}Running{% else %}{{ (s.get('liked_on_ytm',0) + s.get('liked_on_spotify',0))|n('like') }} · {{ (s.get('added_to_ytm_playlists',0) + s.get('added_to_spotify_playlists',0))|n('playlist song') }}{% if s.get('ytm_pending') and not r.dry_run %} · {{ s.ytm_pending }} wait for tomorrow{% elif r.dry_run and s.get('ytm_days') %} · about {{ s.ytm_days|n('day') }}{% endif %}{% endif %}</small></span>
 <span class="tag {{ 'bad' if r.status=='error' else '' if r.dry_run or r.status=='running' else 'ok' }}">{{ 'Failed' if r.status=='error' else 'Running' if r.status=='running' else 'Preview' if r.dry_run else 'Done' }}</span><span class="chev">{{ icon('chev') }}</span></a></li>
 {% endfor %}</ul></section>
 {% endif %}

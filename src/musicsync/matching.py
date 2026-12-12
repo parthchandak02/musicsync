@@ -1,8 +1,8 @@
 """Find the same song on the other service.
 
 Score = title similarity (after stripping "Remastered", "feat." and the like) + artist overlap +
-duration closeness. Spotify -> YTM tries ISRC-free search (YTM has no ISRC); YTM -> Spotify
-searches with track:/artist: filters. Results are cached in track_matches, so each song is only
+duration closeness. Spotify -> YTM looks in your own YouTube Music library first, then searches
+YouTube (YTM has no ISRC); YTM -> Spotify searches with ISRC and track:/artist: filters. Results are cached in track_matches, so each song is only
 searched once; low scores go to the review list instead of being added."""
 from __future__ import annotations
 
@@ -108,10 +108,13 @@ def find(con, from_service: str, src: dict, sp, ytm):
     artist = src["artists"][0] if src["artists"] else ""
     cands = []
     if from_service == "spotify":
-        for q in (f"{src['title']} {artist}", clean(src["title"]) + " " + artist):
-            cands += ytm.search_songs(q, limit=10)
-            if cands:
-                break
+        # your own YouTube Music library first: free, and the right version when you have it
+        local = sorted(((c, score(src, c)) for c in ytm.local_candidates(src)), key=lambda x: -x[1])
+        if local and local[0][1] >= AUTO:
+            save(con, from_service, src["id"], local[0][0], local[0][1], "ok", local, method="library")
+            return local[0][0]["id"], "ok"
+        cands += [c for c, _ in local[:5]]
+        cands += ytm.search_songs(f"{src['title']} {artist}", limit=10)  # may raise QuotaOut: caller retries tomorrow
     else:
         if src.get("isrc"):
             cands += sp.search_tracks(f"isrc:{src['isrc']}", limit=5)

@@ -9,7 +9,7 @@ with db.db() as con:
         db.put(con, "ytm_app", {"client_id": "123456789012-abcdefghijklmnop.apps.googleusercontent.com", "client_secret": "z"})
         db.put(con, "ytm_pending", {"user_code": "KQX-RVW-PLM", "verification_url": "https://www.google.com/device", "device_code": "d"})
         print("seeded setup"); raise SystemExit
-    db.put(con, "ytm_auth", {"kind": "browser", "headers": {}})
+    db.put(con, "ytm_auth", {"kind": "oauth", "token": {}})
     db.put(con, "ytm_check", {"ok": True, "error": None, "at": time.time()})
     db.put(con, "top_medium_term", {"at": time.time() + 10**9, "artists": [{"name": n, "genres": ["bollywood"], "image": None} for n in ["Arijit Singh", "Coldplay", "Pritam", "Dua Lipa"]],
         "tracks": [{"id": str(i), "title": t, "artists": [a], "extra": {}} for i, (t, a) in enumerate([("Tum Hi Ho", "Arijit Singh"), ("Yellow", "Coldplay"), ("Levitating", "Dua Lipa")])]})

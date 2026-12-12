@@ -36,14 +36,23 @@ class FakeYt:
     def __init__(self, liked, lists, catalog):
         self.liked_, self.lists, self.catalog = liked, lists, catalog
         self.likes, self.added, self.created = [], {}, []
-    def liked(self): return iter(list(self.liked_))
+    budget = None  # YouTube writes left today (None = unlimited)
+    def liked(self): return list(self.liked_)
+    def local_candidates(self, src): return []
     def playlists(self): return [{"playlistId": k, "title": v["name"]} for k, v in self.lists.items()]
     def playlist(self, pid): return {"owned": True}, list(self.lists[pid]["items"])
     def search_songs(self, q, limit=10): return [t for t in self.catalog if t["title"].lower() in q.lower()]
-    def like(self, vid): self.likes.append(vid); self.liked_ += [t for t in self.catalog if t["id"] == vid]
-    def add_to_playlist(self, pid, ids): self.added.setdefault(pid, []).extend(ids)
+    def _spend(self):
+        from musicsync.ytm import QuotaOut
+        if self.budget is not None:
+            if self.budget <= 0:
+                raise QuotaOut("limit")
+            self.budget -= 1
+    def like(self, vid):
+        self._spend(); self.likes.append(vid); self.liked_ += [t for t in self.catalog if t["id"] == vid]
+    def add_one(self, pid, vid): self._spend(); self.added.setdefault(pid, []).append(vid)
     def create_playlist(self, name, desc=""):
-        self.created.append(name); return "yt-new"
+        self._spend(); self.created.append(name); return "yt-new"
 
 
 def setup_world():
@@ -122,6 +131,38 @@ def test_password_sign_in(tmp_path, monkeypatch):
     assert "TOPSECRET123" not in html and "abcdefghijklmnopqrstuvwxyz" not in html
 
 
+def test_youtube_limit_carries_over_to_tomorrow(env):
+    db, _, sync = env
+    sp, yt = setup_world()
+    yt.budget = 2   # like v1, create "Road trip"; its 2 songs must wait
+    with db.db() as con:
+        db.put(con, "spotify_user", {"id": "me"})
+        run = sync.Run(con, dry_run=False)
+        sync.sync_likes(run, sp, yt); sync.sync_playlists(run, sp, yt)
+        assert yt.likes == ["v1"] and yt.created == ["Road trip"] and yt.added == {}
+        assert run.counts["ytm_pending"] == 2 and run.counts["ytm_done"] == 2
+        assert sp.saved == ["s2"]   # Spotify is not held back
+        sync._quota_notes(run, 10)
+        assert "2 of 4 YouTube Music changes done" in run.notes[-1]
+
+        yt.budget = None   # next day
+        yt.lists["yt-new"] = {"name": "Road trip", "items": []}
+        run2 = sync.Run(con, dry_run=False)
+        sync.sync_likes(run2, sp, yt); sync.sync_playlists(run2, sp, yt)
+        assert yt.added["yt-new"] == ["v1", "v3"] and yt.created == ["Road trip"]
+
+
+def test_video_to_song():
+    from musicsync import ytm
+    song = ytm.from_video({"id": "abc", "snippet": {"title": "Yellow", "channelTitle": "Coldplay - Topic",
+        "description": "Provided to YouTube by Parlophone UK\n\nYellow · Coldplay\n\nParachutes\n\n℗ 2000"},
+        "contentDetails": {"duration": "PT4M27S"}})
+    assert song["artists"] == ["Coldplay"] and song["album"] == "Parachutes" and song["duration_ms"] == 267000
+    mv = ytm.from_video({"id": "x", "snippet": {"title": "Arijit Singh - Tum Hi Ho (Official Video)", "channelTitle": "T-Series"},
+                         "contentDetails": {"duration": "PT1H2S"}})
+    assert mv["title"].startswith("Tum Hi Ho") and "Arijit Singh" in mv["artists"] and mv["duration_ms"] == 3602000
+
+
 def test_ytm_connected_only_after_a_working_call(tmp_path, monkeypatch):
     monkeypatch.setenv("MUSICSYNC_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MUSICSYNC_AUTH", "proxy")
@@ -133,20 +174,29 @@ def test_ytm_connected_only_after_a_working_call(tmp_path, monkeypatch):
     c = TestClient(web.app, base_url="http://127.0.0.1:8821")
     with db.db() as con:
         db.put(con, "ytm_auth", {"kind": "oauth", "token": {}})
-        db.put(con, "ytm_check", {"ok": False, "error": "Server returned HTTP 400: Bad Request.", "at": 0})
+        db.put(con, "ytm_check", {"ok": False, "error": "YouTube API 403 forbidden", "at": 0})
     html = c.get("/setup").text
-    assert "Needs attention" in html and "HTTP 400" in html and "0 of 2 connected" in html
+    assert "Needs attention" in html and "403" in html and "0 of 2 connected" in html
 
-    # headers YouTube refuses are not kept, and the old sign-in stays
-    monkeypatch.setattr(web.ytm, "save_browser_headers", lambda con, h: db.put(con, "ytm_auth", {"kind": "browser", "headers": {}}))
-    monkeypatch.setattr(web.ytm, "check", lambda con: (db.put(con, "ytm_check", r := {"ok": False, "error": "nope", "at": 0}), r)[1])
+    monkeypatch.setattr(web.ytm, "check", lambda con: (db.put(con, "ytm_check", r := {"ok": True, "error": None, "at": 0}), r)[1])
+    c.post("/setup/ytm-check")
+    html = c.get("/setup").text
+    assert "official YouTube API" in html and "YouTube units used" in html
+
+    # optional headers: refused ones are not kept and never touch the sync sign-in
+    monkeypatch.setattr(web.ytm, "save_browser_headers", lambda con, h: db.put(con, "ytm_headers", {"cookie": "x"}))
+    monkeypatch.setattr(web.ytm, "check_headers", lambda con: (db.put(con, "ytm_headers_check", r := {"ok": False, "error": "nope", "at": 0}), r)[1])
     r = c.post("/setup/ytm-headers", data={"headers": "cookie: x"}, follow_redirects=False)
     assert "refused" in r.headers["location"]
     with db.db() as con:
-        assert db.get(con, "ytm_auth")["kind"] == "oauth"
+        assert db.get(con, "ytm_headers") is None and db.get(con, "ytm_auth")["kind"] == "oauth"
 
-    # working headers: Connected
-    monkeypatch.setattr(web.ytm, "check", lambda con: (db.put(con, "ytm_check", r := {"ok": True, "error": None, "at": 0}), r)[1])
-    c.post("/setup/ytm-headers", data={"headers": "cookie: x"})
-    html = c.get("/setup").text
-    assert "Needs attention" not in html and "browser headers" in html
+
+def test_old_browser_login_moves_to_optional_headers(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSICSYNC_DATA_DIR", str(tmp_path))
+    from musicsync import db, ytm
+    importlib.reload(db); importlib.reload(ytm)
+    with db.db() as con:
+        db.put(con, "ytm_auth", {"kind": "browser", "headers": {"cookie": "x"}})
+        ytm.migrate_settings(con)
+        assert db.get(con, "ytm_auth") is None and db.get(con, "ytm_headers") == {"cookie": "x"}

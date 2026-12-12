@@ -67,34 +67,17 @@
 <div class="ph"><h2><span class="svc yt"></span>YouTube Music</h2>
 {% if st.ytm_ok %}<span class="tag ok">{{ icon('check') }}Connected</span>{% elif st.ytm %}<span class="tag bad">Needs attention</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
 {% if st.ytm_ok %}
-<div class="pb"><p>Signed in with {{ 'Google' if st.ytm == 'oauth' else 'browser headers' }}.</p>
+<div class="pb"><p>Signed in with Google, through the official YouTube API.</p>
+<small>Today: {{ '{:,}'.format(st.ytm_quota.used) }} of {{ '{:,}'.format(st.ytm_quota_stop) }} YouTube units used (resets midnight Pacific).</small>
 <div class="actions"><form method="post" action="/setup/ytm-check"><button class="btn small">{{ icon('sync') }}Test again</button></form>
 <form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="ytm"><button class="btn danger">{{ icon('unlink') }}Disconnect YouTube Music</button></form></div></div>
 {% else %}
 {% if st.ytm %}
-<div class="pb"><p class="note bad">YouTube Music refused a test call{% if st.ytm_check and st.ytm_check.error %}: {{ st.ytm_check.error }}{% else %} (not tested yet){% endif %}</p>
-{% if st.ytm == 'oauth' %}<small>YouTube Music often refuses Google sign-in. Connect with browser headers below instead.</small>{% endif %}
+<div class="pb"><p class="note bad">YouTube refused a test call{% if st.ytm_check and st.ytm_check.error %}: {{ st.ytm_check.error }}{% else %} (not tested yet){% endif %}</p>
 <div class="actions"><form method="post" action="/setup/ytm-check"><button class="btn">{{ icon('sync') }}Test again</button></form>
 <form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="ytm"><button class="btn danger">{{ icon('unlink') }}Disconnect</button></form></div></div>
 {% endif %}
-<div class="pb"><h2>Browser headers <span class="tag ok">Recommended</span></h2><small>On a computer, in Chrome, Edge or Firefox.</small></div>
-<ol class="steps">
-<li><div class="body"><span class="t">Open YouTube Music, signed in</span>
-<small>A private window works well: sign in, copy, then close the window without signing out. The headers keep working while that sign-in lasts (usually months).</small>
-<div class="actions">{{ ext('https://music.youtube.com', 'Open music.youtube.com') }}</div></div></li>
-<li><div class="body"><span class="t">Open the Network panel</span>
-<small>Press F12 (Mac: ⌥⌘I), pick Network, type this in the filter, then click Library on the page:</small>{{ copy('browse') }}</div></li>
-<li><div class="body"><span class="t">Copy the request headers</span>
-<small>Click a <b>POST</b> request named <code>browse</code>. Chrome / Edge: right-click it › Copy › Copy request headers. Firefox: Headers tab › Request Headers › Raw on › select all, copy.</small></div></li>
-<li><div class="body"><span class="t">Paste them here</span>
-<form method="post" action="/setup/ytm-headers" class="form">
-<label>Request headers<textarea name="headers" rows="6" required autocomplete="off" spellcheck="false" placeholder="accept: */*&#10;authorization: SAPISIDHASH …&#10;cookie: …&#10;x-goog-authuser: 0"></textarea></label>
-<button class="btn main">{{ icon('link') }}Connect and test</button></form>
-<small>Checked with a real library call before saving. They work like your signed-in browser and stay only on this server.</small></div></li>
-</ol>
-
-<details class="pb"><summary class="btn small">{{ icon('key') }}Other way: Google sign-in</summary>
-<small>Cleaner when it works, but YouTube Music currently refuses it for many accounts (“Request contains an invalid argument”).</small>
+<div class="pb"><small>Uses the official YouTube Data API with your own Google sign-in. Free; about 150 changes a day.</small></div>
 <ol class="steps">
 <li class="{{ 'done' if st.ytm_app }}"><div class="body">
 <span class="t">Turn on YouTube Data API v3</span>
@@ -122,7 +105,7 @@
 <label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
 <button class="btn">{{ icon('key') }}{{ 'Replace and get code' if st.ytm_app else 'Save and get code' }}</button></form>
 </div></li>
-<li class="{{ 'done' if st.ytm == 'oauth' and st.ytm_ok }}"><div class="body">
+<li class="{{ 'done' if st.ytm_ok }}"><div class="body">
 <span class="t">Approve on Google</span>
 {% if st.ytm_pending %}
 <small>Open the page, sign in with your YouTube Music account, enter this code:</small>
@@ -135,8 +118,34 @@
 <form method="post" action="/setup/ytm-start"><button class="btn">{{ icon('key') }}Get sign-in code</button></form>
 {% else %}<small>After step 4.</small>{% endif %}
 </div></li>
-</ol></details>
+</ol>
 {% endif %}
+</section>
+
+<!-- ============================== optional: listening history ============================== -->
+<section class="panel">
+<div class="ph"><h2>Listening history</h2>
+{% if st.headers and st.headers_check and st.headers_check.ok %}<span class="tag ok">{{ icon('check') }}On</span>{% elif st.headers %}<span class="tag bad">Needs attention</span>{% else %}<span class="tag">Optional</span>{% endif %}</div>
+<div class="pb"><small>Adds what you play on YouTube Music to Stats. Not needed for syncing. Uses browser headers, which can expire; paste fresh ones when they do.</small>
+{% if st.headers %}
+{% if st.headers_check and not st.headers_check.ok %}<p class="note bad">{{ st.headers_check.error }}</p>{% endif %}
+<div class="actions"><form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="headers"><button class="btn danger">{{ icon('x') }}Remove headers</button></form></div>
+{% endif %}</div>
+<details class="pb"><summary class="btn small">{{ icon('key') }}{{ 'Replace headers' if st.headers else 'Add browser headers' }}</summary>
+<ol class="steps">
+<li><div class="body"><span class="t">Open YouTube Music, signed in</span>
+<small>On a computer, in Chrome, Edge or Firefox.</small>
+<div class="actions">{{ ext('https://music.youtube.com', 'Open music.youtube.com') }}</div></div></li>
+<li><div class="body"><span class="t">Open the Network panel</span>
+<small>Press F12 (Mac: ⌥⌘I), pick Network, type this in the filter, then click Library on the page:</small>{{ copy('browse') }}</div></li>
+<li><div class="body"><span class="t">Copy the request headers</span>
+<small>Click a <b>POST</b> request named <code>browse</code>. Chrome / Edge: right-click it › Copy › Copy request headers. Firefox: Headers tab › Request Headers › Raw on › select all, copy.</small></div></li>
+<li><div class="body"><span class="t">Paste them here</span>
+<form method="post" action="/setup/ytm-headers" class="form">
+<label>Request headers<textarea name="headers" rows="6" required autocomplete="off" spellcheck="false" placeholder="accept: */*&#10;authorization: SAPISIDHASH …&#10;cookie: …&#10;x-goog-authuser: 0"></textarea></label>
+<button class="btn main">{{ icon('link') }}Save and test</button></form>
+<small>Tested before saving. They stay only on this server.</small></div></li>
+</ol></details>
 </section>
 </div>
 
