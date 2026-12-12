@@ -172,7 +172,7 @@ def norm(t: dict) -> dict:
     return {
         "id": t["id"],
         "title": t.get("name") or "",
-        "artists": [a.get("name") for a in t.get("artists", []) if a.get("name")],
+        "artists": db.uniq(a.get("name") for a in t.get("artists", [])),
         "album": album.get("name"),
         "duration_ms": t.get("duration_ms"),
         "isrc": (t.get("external_ids") or {}).get("isrc"),

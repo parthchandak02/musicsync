@@ -27,6 +27,9 @@ TZ = config.TZ
 async def lifespan(_app):
     with db.db() as con:
         ytm.migrate_settings(con)  # create / migrate the database
+        con.execute("UPDATE sync_runs SET status='error', finished=?, error='Stopped: the app restarted during this run' "
+                    "WHERE status='running'", (time.time(),))
+        con.commit()
     if config.SCHEDULER:
         jobs.start_scheduler()
     yield
@@ -69,7 +72,9 @@ _tries: dict[str, list[float]] = {}
 
 def _token() -> str:
     key = config.secret_key() + config.PASSWORD.encode()
-    return hmac.new(key, b"signed-in", hashlib.sha256).hexdigest()
+    with db.db() as con:
+        epoch = db.get(con, "session_epoch") or 0   # raised on sign-out: older cookies stop working
+    return hmac.new(key, f"signed-in:{epoch}".encode(), hashlib.sha256).hexdigest()
 
 
 def signed_in(request: Request) -> bool:
@@ -79,7 +84,7 @@ def signed_in(request: Request) -> bool:
 
 
 def _ip(request: Request) -> str:
-    return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
+    return request.client.host if request.client else "?"
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -106,6 +111,8 @@ def login(request: Request, password: str = Form(""), next: str = Form("/")):
 
 @app.post("/logout")
 def logout():
+    with db.db() as con:
+        db.put(con, "session_epoch", (db.get(con, "session_epoch") or 0) + 1)
     resp = RedirectResponse("/login", status_code=303)
     resp.delete_cookie(COOKIE)
     return resp
@@ -115,7 +122,7 @@ def logout():
 async def guard(request: Request, call_next):
     if request.method == "POST":
         origin = request.headers.get("origin")
-        if origin and origin != "null" and origin.rstrip("/") != config.BASE_URL and origin != f"{request.url.scheme}://{request.url.netloc}":
+        if origin and origin.rstrip("/") != config.BASE_URL and origin != f"{request.url.scheme}://{request.url.netloc}":
             return JSONResponse({"error": "bad origin"}, status_code=403)
     path = request.url.path
     if not path.startswith(PUBLIC) and not signed_in(request):
@@ -145,11 +152,14 @@ def running() -> bool:
 
 
 @app.post("/sync")
-def start_sync(dry: str = Form("0")):
+def start_sync(dry: str = Form("1")):
+    with db.db() as con:
+        if not all(jobs.connected(con)):
+            return back_with("Connect Spotify and YouTube Music first.")
     if not running():
         def go():
             try:
-                jobs.run_locked(sync.run_sync, dry == "1")
+                jobs.run_locked(sync.run_sync, dry != "0")   # only an explicit 0 writes
             except Exception:  # noqa: BLE001 - stored in the run row
                 pass
         threading.Thread(target=go, daemon=True).start()
@@ -181,6 +191,7 @@ def status(con):
         "ytm_quota": ytm.quota(con),
         "ytm_quota_stop": ytm.STOP_AT,
         "headers": bool(db.get(con, "ytm_headers")),
+        "spotify_search_wait": (db.get(con, "spotify_search_wait") or 0) if (db.get(con, "spotify_search_wait") or 0) > time.time() else None,
         "headers_check": db.get(con, "ytm_headers_check"),
     }
 
@@ -190,13 +201,64 @@ def home():
     with db.db() as con:
         st = status(con)
         runs = [dict(r) for r in con.execute("SELECT * FROM sync_runs WHERE kind='sync' ORDER BY id DESC LIMIT 8")]
-        review = con.execute("SELECT COUNT(*) FROM track_matches WHERE status='review'").fetchone()[0]
+        review = _review_count(con)
         likes = {r["service"]: r["n"] for r in con.execute(
             "SELECT service, COUNT(*) n FROM likes WHERE removed_at IS NULL GROUP BY service")}
         links = con.execute("SELECT COUNT(*) FROM playlist_links WHERE enabled=1").fetchone()[0]
         real_runs = con.execute("SELECT COUNT(*) FROM sync_runs WHERE kind='sync' AND dry_run=0 AND status='ok'").fetchone()[0]
-    return page("home.html", st=st, runs=runs, review=review, likes=likes, links=links,
-                is_running=any(r["status"] == "running" for r in runs), first=real_runs == 0, nav="home")
+    with db.db() as con:
+        wait = waiting(con)
+    return page("home.html", st=st, runs=runs, review=review, likes=likes, links=links, wait=wait,
+                is_running=running(), first=real_runs == 0, nav="home")
+
+
+def waiting(con) -> list[dict]:
+    """Work that is queued or paused right now, in plain words, for Home and the run pages."""
+    now = datetime.now(TZ)
+    q = ytm.quota(con)
+    # each number from the newest run that could work it out (a run without YouTube allowance may not)
+    recent = [(r["dry_run"], json.loads(r["summary"] or "{}")) for r in con.execute(
+        "SELECT dry_run, summary FROM sync_runs WHERE kind='sync' AND status='ok' ORDER BY id DESC LIMIT 6")]
+    full = [x for x in recent if "spotify_likes" in x[1]]
+    s = full[0][1] if full else {}
+    real = next((x[1] for x in recent if not x[0] and "spotify_likes" in x[1]), {})
+    nxt = jobs.next_sync_at(now)
+    next_run = when(nxt.timestamp())
+    out = []
+    queued = real.get("ytm_pending", 0)
+    ready = s.get("ytm_planned", 0) if full and full[0][0] else 0
+    left = max(0, ytm.STOP_AT - q["used"])
+    if queued:
+        out.append({"kind": "yt", "text": f"{queued:,} YouTube Music changes wait for YouTube’s daily allowance",
+                    "sub": f"Next run {next_run}"})
+    elif ready and left < 50:
+        out.append({"kind": "yt", "text": f"{ready:,} YouTube Music changes are ready",
+                    "sub": f"Today’s YouTube allowance is used up · next run {next_run}"})
+    elif left < 50 and db.get(con, "ytm_auth"):
+        out.append({"kind": "yt", "text": "YouTube Music waits for tomorrow’s allowance",
+                    "sub": f"Today’s is used up · next run {next_run}"})
+    if s.get("ytm_to_search"):
+        out.append({"kind": "yt", "text": f"{s['ytm_to_search']:,} Spotify songs still to find on YouTube",
+                    "sub": "About 60 a day, within YouTube’s allowance"})
+    wait = db.get(con, "spotify_search_wait") or 0
+    later = s.get("spotify_to_search", s.get("likes_later", 0) + s.get("playlist_later", 0))
+    if wait > time.time():
+        out.append({"kind": "sp", "text": "Spotify search is paused" + (f": {later:,} songs wait" if later else ""),
+                    "sub": f"Spotify asked us to wait, until {when(wait)}"})
+    elif later:
+        out.append({"kind": "sp", "text": f"{later:,} YouTube songs still to find on Spotify", "sub": "500 per run"})
+    if out:
+        out.append({"kind": "", "text": f"YouTube allowance today: {q['used']:,} of {ytm.STOP_AT:,} used",
+                    "sub": "Resets at midnight Pacific"})
+    return out
+
+
+def _split(detail: str):
+    """Playlist actions carry "playlist<TAB>song" (older runs: "playlist: song")."""
+    if "\t" in detail:
+        return detail.split("\t", 1)
+    name, sep, song = detail.partition(": ")
+    return (name, song) if sep else ("", detail)
 
 
 @app.get("/runs/{run_id}", response_class=HTMLResponse)
@@ -206,14 +268,36 @@ def run_page(run_id: int):
         if not run:
             raise HTTPException(404)
         actions = [dict(r) for r in con.execute("SELECT * FROM sync_actions WHERE run_id=? ORDER BY id", (run_id,))]
-    groups: dict[str, list] = {}
-    labels = {("like", "ytm"): "Liked on YouTube Music", ("like", "spotify"): "Liked on Spotify",
-              ("playlist_add", "ytm"): "Added to YouTube Music playlists", ("playlist_add", "spotify"): "Added to Spotify playlists",
-              ("playlist_create", "ytm"): "New YouTube Music playlists", ("playlist_create", "spotify"): "New Spotify playlists",
-              ("playlist_link", "both"): "Playlists paired by name"}
+        plan = db.get(con, "playlist_plan") or {}
+        latest = con.execute("SELECT MAX(id) FROM sync_runs WHERE kind='sync'").fetchone()[0]
+        wait = waiting(con) if run_id == latest else []
+    likes: dict[str, list] = {"spotify": [], "ytm": []}
+    lists: dict[tuple, dict] = {}
     for a in actions:
-        groups.setdefault(labels.get((a["action"], a["service"]), a["action"]), []).append(a)
-    return page("run.html", run=dict(run), groups=groups, nav="home")
+        if a["action"] == "like":
+            likes.setdefault(a["service"], []).append(a["detail"])
+        elif a["action"] in ("playlist_add", "playlist_create", "playlist_link"):
+            name = a["detail"] if a["action"] != "playlist_add" else _split(a["detail"])[0]
+            g = lists.setdefault((name, a["service"] if a["service"] != "both" else "spotify"),
+                                 {"name": name, "to": a["service"], "created": False, "paired": False, "songs": []})
+            if a["action"] == "playlist_create":
+                g["created"] = True
+            elif a["action"] == "playlist_link":
+                g["paired"] = True
+            else:
+                g["songs"].append(_split(a["detail"])[1])
+    pending = {}
+    if plan.get("run_id") == run_id:
+        for r in plan["rows"]:
+            if r.get("pending_yt"):
+                pending[r["name"]] = r["pending_yt"]
+    for (name, svc), g in lists.items():
+        if svc == "ytm":
+            g["pending"] = pending.pop(name, 0)
+    for name, n in pending.items():
+        lists[(name, "ytm")] = {"name": name, "to": "ytm", "created": False, "paired": False, "songs": [], "pending": n}
+    groups = sorted(lists.values(), key=lambda g: (-len(g["songs"]) - g.get("pending", 0), g["name"].lower()))
+    return page("run.html", run=dict(run), likes=likes, lists=groups, wait=wait, nav="home")
 
 
 @app.get("/review", response_class=HTMLResponse)
@@ -223,13 +307,31 @@ def review_page():
         for r in con.execute("SELECT * FROM track_matches WHERE status='review' ORDER BY updated DESC LIMIT 200"):
             src = db.track(con, r["from_service"], r["source_id"])
             if src:
-                rows.append({"m": dict(r), "src": src, "cands": json.loads(r["candidates"] or "[]")[:3]})
-    return page("review.html", rows=rows, nav="review")
+                seen, cands = set(), []
+                for c in json.loads(r["candidates"] or "[]"):   # same song listed twice by the search: show once
+                    k = (matching.clean(c.get("title", "")), tuple(sorted(matching.clean(a) for a in db.uniq(c.get("artists")))))
+                    if k not in seen:
+                        seen.add(k)
+                        cands.append({**c, "artists": db.uniq(c.get("artists"))})
+                rows.append({"m": dict(r), "src": src, "cands": cands[:3]})
+        total = _review_count(con)
+    return page("review.html", rows=rows, total=total, nav="review")
+
+
+def _review_count(con) -> int:
+    return con.execute("""SELECT COUNT(*) FROM track_matches m JOIN tracks t ON t.service=m.from_service AND t.service_id=m.source_id
+                          WHERE m.status='review'""").fetchone()[0]
 
 
 @app.post("/review")
 def review_decide(from_service: str = Form(...), source_id: str = Form(...), choice: str = Form("")):
     with db.db() as con:
+        r = matching.cached(con, from_service, source_id)
+        if not r or r["status"] != "review":
+            return RedirectResponse("/review", status_code=303)
+        offered = {c.get("id") for c in json.loads(r["candidates"] or "[]")}
+        if choice and choice not in offered:
+            raise HTTPException(400, "Pick one of the songs shown.")
         matching.resolve(con, from_service, source_id, choice or None)
     return RedirectResponse("/review", status_code=303)
 
@@ -271,7 +373,8 @@ def _playlist_rows(con):
         for yid, p in known["ytm"].items():
             if yid not in used_yt:
                 rows.append({"key": f"yt:{yid}", "name": p["name"], "sp_id": None, "yt_id": yid, "sp_count": None,
-                             "yt_count": p["track_count"], "status": "skipped" if synced else "create_sp", "pending_yt": 0})
+                             "yt_count": p["track_count"], "status": ("waiting" if p["track_count"] else "skipped") if synced else "create_sp",
+                             "pending_yt": 0})
     prefs = db.get(con, "playlist_prefs") or {}
     links = {r["spotify_id"]: r["enabled"] for r in con.execute("SELECT spotify_id, enabled FROM playlist_links")}
     for r in rows:
@@ -280,7 +383,7 @@ def _playlist_rows(con):
         elif r["key"] in prefs:
             r["on"] = prefs[r["key"]]
         else:
-            r["on"] = r["status"] not in ("skipped", "off")
+            r["on"] = r["status"] not in ("skipped", "off", "dup")
     rows.sort(key=lambda r: (not r["on"], r["name"].lower()))
     return rows, plan
 
@@ -302,8 +405,10 @@ def playlists_page(f: str = "all"):
 @app.post("/playlists/toggle")
 def playlist_toggle(key: str = Form(...), on: str = Form(...), f: str = Form("all")):
     want = on == "1"
+    side, _, pid = key.partition(":")
+    if side not in ("sp", "yt") or not pid.strip():
+        raise HTTPException(400, "Unknown playlist")
     with db.db() as con:
-        side, _, pid = key.partition(":")
         col = "spotify_id" if side == "sp" else "ytm_id"
         cur = con.execute(f"UPDATE playlist_links SET enabled=? WHERE {col}=?", (int(want), pid))
         if not cur.rowcount:
@@ -320,7 +425,8 @@ def stats_page(range: str = "medium_term"):
     with db.db() as con:
         top = {}
         err = None
-        if db.get(con, "spotify_token"):
+        connected_sp = bool(db.get(con, "spotify_token"))
+        if connected_sp:
             cache = db.get(con, f"top_{range}")
             if not cache or time.time() - cache["at"] > 6 * 3600:
                 try:
@@ -347,7 +453,7 @@ def stats_page(range: str = "medium_term"):
         week_artists = sorted(by_artist.items(), key=lambda x: -x[1])[:10]
         likes = {r["service"]: r["n"] for r in con.execute(
             "SELECT service, COUNT(*) n FROM likes WHERE removed_at IS NULL GROUP BY service")}
-    return page("stats.html", top=top, err=err, rng=range, plays=plays, recent=recent,
+    return page("stats.html", top=top, err=err, rng=range, plays=plays, recent=recent, connected=connected_sp,
                 week_artists=week_artists, likes=likes, nav="stats")
 
 
@@ -362,7 +468,13 @@ def setup_page(msg: str = ""):
 
 @app.post("/setup/spotify-app")
 def set_spotify_app(client_id: str = Form(...), client_secret: str = Form(...)):
+    if not client_id.strip() or not client_secret.strip():
+        return back_with("Paste both the Client ID and the secret.")
     with db.db() as con:
+        old = db.get(con, "spotify_app") or {}
+        if old.get("client_id") and old["client_id"] != client_id.strip():   # another app: its sign-in can't be reused
+            for k in ("spotify_token", "spotify_user"):
+                db.delete(con, k)
         db.put(con, "spotify_app", {"client_id": client_id.strip(), "client_secret": client_secret.strip()})
     return RedirectResponse("/auth/spotify", status_code=303)
 
@@ -381,6 +493,8 @@ def spotify_login():
 def spotify_callback(state: str = "", code: str = "", error: str = ""):
     with db.db() as con:
         saved = db.get(con, "spotify_state") or {}
+        if not saved or not secrets.compare_digest(saved.get("state", ""), state):
+            raise HTTPException(400, "Sign-in expired. Start again from Setup.")
         db.delete(con, "spotify_state")
         if error:
             return back_with(f"Spotify said: {error}")
@@ -395,6 +509,8 @@ def spotify_callback(state: str = "", code: str = "", error: str = ""):
 
 @app.post("/setup/ytm-app")
 def set_ytm_app(client_id: str = Form(...), client_secret: str = Form(...)):
+    if not client_id.strip() or not client_secret.strip():
+        return back_with("Paste both the client ID and the secret.")
     with db.db() as con:
         db.put(con, "ytm_app", {"client_id": client_id.strip(), "client_secret": client_secret.strip()})
         try:
@@ -462,6 +578,7 @@ def disconnect(service: str = Form(...)):
         if service == "spotify":
             for k in ("spotify_token", "spotify_user"):
                 db.delete(con, k)
+            con.execute("DELETE FROM settings WHERE key LIKE 'top\\_%' ESCAPE '\\'")
         elif service == "ytm":
             for k in ("ytm_auth", "ytm_pending", "ytm_check"):
                 db.delete(con, k)
@@ -481,4 +598,4 @@ def disconnect(service: str = Form(...)):
 def health():
     with db.db() as con:
         last = con.execute("SELECT status, finished FROM sync_runs WHERE kind='sync' AND dry_run=0 ORDER BY id DESC LIMIT 1").fetchone()
-    return {"ok": True, "last_sync": dict(last) if last else None}
+    return {"ok": True, "running": running(), "last_sync": dict(last) if last else None}

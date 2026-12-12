@@ -15,6 +15,7 @@ from . import db
 
 AUTO = 0.82     # add without asking
 REVIEW = 0.6    # show in the review list
+RETRY_NONE = 30 * 86400   # songs not found are looked up again after this
 
 _NOISE = re.compile(
     r"\s*[\(\[][^\)\]]*(remaster|version|edit|mono|stereo|deluxe|feat\.?|ft\.?|with |from |official|audio|video|lyric)[^\)\]]*[\)\]]",
@@ -23,13 +24,26 @@ _DASH = re.compile(r"\s+-\s+.*(remaster|version|edit|live|mono|stereo|from).*$",
 _FEAT = re.compile(r"\s+(feat\.?|ft\.?|featuring)\s+.*$", re.I)
 
 
+def _fold(s: str) -> str:
+    """Latin text loses its accents ("Beyoncé" -> "beyonce"); other scripts (Devanagari, Arabic,
+    Cyrillic…) are kept whole, vowel signs included, in one canonical form."""
+    s = unicodedata.normalize("NFKC", s or "")
+    if any(c.isalpha() and ord(c) > 0x24F for c in s):
+        return s
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+
+
 def clean(s: str) -> str:
-    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode() or (s or "")
+    s = _fold(s)
     s = _NOISE.sub("", s)
     s = _DASH.sub("", s)
     s = _FEAT.sub("", s)
-    s = re.sub(r"[^\w\s]", " ", s.lower())
+    s = "".join(" " if unicodedata.category(c)[0] in "PSZ" else c for c in s.lower())   # punctuation out, marks kept
     return re.sub(r"\s+", " ", s).strip()
+
+
+# words that make a different recording of the same song
+_VARIANT = re.compile(r"\b(remix|mix|live|acoustic|unplugged|lofi|lo fi|slowed|reverb|sped up|instrumental|karaoke|cover|mashup|reprise|version)\b")
 
 
 def _sim(a: str, b: str) -> float:
@@ -39,8 +53,10 @@ def _sim(a: str, b: str) -> float:
     if a == b:
         return 1.0
     r = SequenceMatcher(None, a, b).ratio()
-    if a in b or b in a:
+    if f" {a} " in f" {b} " or f" {b} " in f" {a} ":   # whole words only: "love" is not in "lovely"
         r = max(r, 0.9)
+    if set(_VARIANT.findall(a)) != set(_VARIANT.findall(b)):   # a remix is not the original
+        r = min(r, 0.6)
     return r
 
 
@@ -72,6 +88,8 @@ def score(src: dict, cand: dict) -> float:
     total = 0.5 * title + 0.35 * overlap + 0.15 * dur
     if title < 0.7:  # a different song by the same artist must never pass
         total = min(total, title * 0.8)
+    elif title < 0.9:  # close but not the same title ("Love" / "Lovely"): a person decides
+        total = min(total, title)
     return round(total, 3)
 
 
@@ -104,7 +122,7 @@ def save(con, from_service, src_id, best, conf, status, cands, method="search"):
 def find(con, from_service: str, src: dict, sp, ytm):
     """Return (other_id or None, status). Uses the cache; searches the other service if needed."""
     c = cached(con, from_service, src["id"])
-    stale_none = c and c["status"] == "none" and db.now() - c["updated"] > 30 * 86400
+    stale_none = c and c["status"] == "none" and db.now() - c["updated"] > RETRY_NONE
     if c and not stale_none:
         other = c["ytm_id"] if from_service == "spotify" else c["spotify_id"]
         return (other if c["status"] == "ok" else None), c["status"]

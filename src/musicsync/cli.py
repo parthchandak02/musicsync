@@ -26,6 +26,11 @@ def main(argv=None) -> int:
     from . import jobs, sync
     if a.cmd == "sync":
         if a.dry_run:
+            from . import db
+            with db.db() as con:
+                if not all(jobs.connected(con)):
+                    print("not connected yet; skipping")
+                    return 0
             rid = jobs.run_locked(sync.run_sync, True)
             print("another sync is running" if rid is None else f"run {rid} done")
         else:

@@ -249,7 +249,7 @@ def test_playlist_switches(tmp_path, monkeypatch):
             {"key": "sp:a", "name": "Road trip", "sp_id": "a", "yt_id": None, "sp_count": 3, "yt_count": None, "status": "create_yt", "to_yt": 3, "to_sp": 0, "pending_yt": 0},
             {"key": "yt:b", "name": "Books", "sp_id": None, "yt_id": "b", "sp_count": None, "yt_count": 1, "status": "skipped", "to_yt": 0, "to_sp": 0, "pending_yt": 0}]})
     html = c.get("/playlists").text
-    assert "Road trip" in html and "Books" in html and "Syncing 1" in html and "Off 1" in html
+    assert "Road trip" in html and "Books" in html and "On 1" in html and "Off 1" in html
     c.post("/playlists/toggle", data={"key": "yt:b", "on": "1"})
     c.post("/playlists/toggle", data={"key": "sp:a", "on": "0"})
     with db.db() as con:
@@ -269,3 +269,43 @@ def test_sync_respects_playlist_switches(env):
         assert "Road trip" not in yt.created and sp.created == ["Gym", "Books"]
         rows = {r["name"]: r for r in db.get(con, "playlist_plan")["rows"]}
         assert rows["Road trip"]["status"] == "off" and rows["Books"]["status"] == "paired"
+
+
+def _client(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSICSYNC_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MUSICSYNC_AUTH", "proxy")
+    monkeypatch.setenv("MUSICSYNC_SCHEDULER", "0")
+    from musicsync import config, db, jobs, web, ytm
+    for m in (db, config, jobs, ytm, web):
+        importlib.reload(m)
+    from fastapi.testclient import TestClient
+    return db, TestClient(web.app, base_url="http://127.0.0.1:8821")
+
+
+def test_run_page_groups_by_playlist_and_never_hides_waiting_work(tmp_path, monkeypatch):
+    import time
+    db, c = _client(tmp_path, monkeypatch)
+    with db.db() as con:
+        con.execute("INSERT INTO sync_runs (kind, dry_run, started, finished, status, summary) VALUES ('sync',0,1,2,'ok',?)",
+                    (json.dumps({"spotify_likes": 5, "ytm_likes": 4, "ytm_pending": 393, "ytm_planned": 393, "ytm_to_search": 3023, "notes": []}),))
+        for i in range(3):
+            con.execute("INSERT INTO sync_actions (run_id, action, service, target, track_id, detail, done) VALUES (1,'playlist_add','spotify','p','t',?,1)",
+                        (f"Archive: 2019 & 2020\tSong {i} — A",))
+        con.execute("INSERT INTO sync_runs (kind, dry_run, started, finished, status, summary) VALUES ('sync',1,3,4,'ok',?)",
+                    (json.dumps({"notes": ["YouTube's allowance ran out"]}),))
+        db.put(con, "spotify_search_wait", time.time() + 3600)
+    html = c.get("/runs/1").text
+    assert html.count("Archive: 2019 &amp; 2020") == 1 and "added 3" in html and "Song 2" in html
+    html = c.get("/runs/2").text
+    assert "No changes needed" not in html and "could not be read" in html and "Spotify search is paused" in html
+    home = c.get("/").text
+    assert "Waiting" in home and "3,023" in home
+
+
+def test_artists_are_not_repeated():
+    from musicsync import db, ytm
+    song = ytm.from_video({"id": "a", "snippet": {"title": "Adhure", "channelTitle": "The Rish - Topic",
+        "description": "Provided to YouTube by X\n\nAdhure · The Rish · Rishabh Kant · Rishabh Kant · Rishabh Kant · Mohit Bhargava\n\nAdhure"},
+        "contentDetails": {"duration": "PT3M"}})
+    assert song["artists"] == ["The Rish", "Rishabh Kant", "Mohit Bhargava"]
+    assert db.uniq(["A", "a ", "B"]) == ["A", "B"]

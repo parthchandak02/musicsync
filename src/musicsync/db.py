@@ -137,10 +137,11 @@ def migrate(con: sqlite3.Connection) -> None:
         con.executescript(script)
         con.execute(f"PRAGMA user_version={i}")
     con.commit()
-    try:
-        os.chmod(DB_PATH, 0o600)
-    except OSError:
-        pass
+    for p in (DB_PATH, Path(f"{DB_PATH}-wal"), Path(f"{DB_PATH}-shm")):
+        try:
+            os.chmod(p, 0o600)
+        except OSError:
+            pass
 
 
 @contextmanager
@@ -175,6 +176,17 @@ def now() -> float:
     return time.time()
 
 
+def uniq(names) -> list[str]:
+    """Artists without repeats, first spelling and order kept ("A, B, B, B" -> "A, B")."""
+    seen, out = set(), []
+    for n in names or []:
+        k = (n or "").strip().casefold()
+        if k and k not in seen:
+            seen.add(k)
+            out.append(n.strip())
+    return out
+
+
 def upsert_track(con, service, t: dict) -> None:
     con.execute(
         """INSERT INTO tracks (service, service_id, title, artists, album, duration_ms, isrc, extra, first_seen)
@@ -182,7 +194,7 @@ def upsert_track(con, service, t: dict) -> None:
            ON CONFLICT(service, service_id) DO UPDATE SET title=excluded.title, artists=excluded.artists,
              album=COALESCE(excluded.album, album), duration_ms=COALESCE(excluded.duration_ms, duration_ms),
              isrc=COALESCE(excluded.isrc, isrc), extra=COALESCE(excluded.extra, extra)""",
-        (service, t["id"], t["title"], json.dumps(t["artists"]), t.get("album"), t.get("duration_ms"),
+        (service, t["id"], t["title"], json.dumps(uniq(t["artists"])), t.get("album"), t.get("duration_ms"),
          t.get("isrc"), json.dumps(t["extra"]) if t.get("extra") else None, now()),
     )
 
@@ -192,6 +204,6 @@ def track(con, service, service_id):
     if not r:
         return None
     d = dict(r)
-    d["artists"] = json.loads(d["artists"])
+    d["artists"] = uniq(json.loads(d["artists"]))
     d["id"] = d["service_id"]
     return d

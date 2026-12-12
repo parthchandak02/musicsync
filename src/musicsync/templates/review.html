@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block main %}
-<div class="pagehead"><h1>Review</h1>{% if rows %}<span class="tag warn">{{ rows|length|n('song') }}</span>{% endif %}</div>
+<div class="pagehead"><h1>Review</h1>{% if total %}<span class="tag warn">{{ total|n('song') }}</span>{% endif %}</div>
 {% if not rows %}<section class="panel"><p class="empty">Nothing to check. Songs it isn't sure about show up here after a sync.</p></section>{% endif %}
 {% for r in rows %}
 <section class="panel">

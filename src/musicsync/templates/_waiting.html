@@ -1,0 +1,4 @@
+{% if wait %}<section class="panel"><div class="ph"><h2>Waiting</h2></div>
+<ul class="rows">{% for w in wait %}
+<li><span class="grow"><b>{% if w.kind %}<span class="svc {{ w.kind }}"></span>{% endif %}{{ w.text }}</b><small>{{ w.sub }}</small></span></li>
+{% endfor %}</ul></section>{% endif %}

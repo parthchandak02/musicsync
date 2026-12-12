@@ -116,8 +116,10 @@ details[open] > summary .tw { transform: rotate(90deg); }
 .svc { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .svc.sp { background: var(--sp); }
 .svc.yt { background: var(--yt); }
+.rows b > .svc:first-child { margin-right: 8px; vertical-align: 1px; }
 .note { padding: 12px 16px; border-radius: var(--r2); background: var(--soft); }
 .note.bad { background: var(--bad-soft); }
+.note.warn { background: var(--warn-soft); }
 .err { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: var(--bad-soft); padding: 12px; border-radius: var(--r2); overflow-x: auto; margin: 0; }
 .working { display: flex; align-items: center; gap: 8px; color: var(--mute); }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); animation: breathe 1.4s ease-in-out infinite; }
@@ -201,3 +203,9 @@ details[open] > summary.btn { margin-bottom: 8px; }
 .tiles { margin: 0; }
 details.pb > .steps { margin: 0 -18px -16px; border-top: 1px solid var(--line); }
 .ph + .pb + details.pb { border-top: 0; padding-top: 0; }
+
+/* run page: one row per playlist, songs behind a tap */
+.rows li > details { flex: 1; min-width: 0; }
+.rows li > details > summary { display: flex; align-items: center; min-height: 44px; }
+.rows li > details > summary b { overflow-wrap: anywhere; }
+.rows li > details > ul.rows { margin-top: 6px; }

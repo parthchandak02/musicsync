@@ -64,7 +64,16 @@ def quota_left(con) -> int:
     return max(0, STOP_AT - quota(con)["used"])
 
 
+_SPENT = 0   # units spent by this process; a run's own use is a difference of two readings
+
+
+def spent() -> int:
+    return _SPENT
+
+
 def _spend(con, units: int) -> None:
+    global _SPENT
+    _SPENT += units
     q = quota(con)
     q["used"] += units
     db.put(con, "ytm_quota", q)
@@ -190,6 +199,7 @@ class DataAPI:
 
 # --- turning a YouTube video into a song ------------------------------------------------------
 _DUR = re.compile(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?")
+_SUFFIX = re.compile(r"(\d{4}\s+)?(remaster\w*|version|edit|live|mono|stereo|radio|single|from|extended)\b", re.I)   # "Song - Live", not "Artist - Song"
 _CHANNEL_NOISE = re.compile(r"\s*-\s*Topic$|VEVO$|\s+Official$", re.I)
 
 
@@ -219,7 +229,7 @@ def from_video(v: dict) -> dict:
         kind = "song"
     if not artists:
         left, sep, right = title.partition(" - ")
-        if sep and right.strip() and not matching._DASH.match(" - " + right):
+        if sep and right.strip() and not _SUFFIX.match(right.strip()):
             artists = [left.strip()] + ([channel] if channel and matching.clean(channel) != matching.clean(left) else [])
             title = right.strip()
         else:
@@ -229,7 +239,7 @@ def from_video(v: dict) -> dict:
     return {
         "id": v["id"],
         "title": title,
-        "artists": artists,
+        "artists": db.uniq(artists),
         "album": album,
         "duration_ms": _duration_ms((v.get("contentDetails") or {}).get("duration")),
         "extra": {k: x for k, x in {"video_type": kind, "image": img}.items() if x},
@@ -244,7 +254,7 @@ def norm(t: dict) -> dict | None:
     album = t.get("album") or {}
     dur = t.get("duration_seconds")
     return {"id": vid, "title": t.get("title") or "",
-            "artists": [a.get("name") for a in (t.get("artists") or []) if a.get("name")],
+            "artists": db.uniq(a.get("name") for a in (t.get("artists") or [])),
             "album": album.get("name") if isinstance(album, dict) else None,
             "duration_ms": int(dur * 1000) if dur else None, "extra": {"video_type": t.get("videoType")}}
 
@@ -284,6 +294,32 @@ def migrate_settings(con) -> None:
 
 
 # --- the library ------------------------------------------------------------------------------
+def _tracks_from_db(con, ids):
+    out = []
+    for vid in ids:
+        t = db.track(con, "ytm", vid)
+        if t:
+            out.append({k: t[k] for k in ("id", "title", "artists", "album", "duration_ms")})
+    return out
+
+
+def library_from_db(con) -> dict | None:
+    """A saved library rebuilt from what earlier syncs stored (likes, playlists, snapshots)."""
+    lists = [{"playlistId": r["service_id"], "title": r["name"], "owned": True}
+             for r in con.execute("SELECT service_id, name FROM playlists WHERE service='ytm' AND owned=1")]
+    if not lists:
+        return None
+    items = {LIKED: [r["track_id"] for r in con.execute(
+        "SELECT track_id FROM likes WHERE service='ytm' AND removed_at IS NULL ORDER BY first_seen DESC")]}
+    for p in lists:
+        r = con.execute("SELECT items FROM playlist_snapshots WHERE service='ytm' AND playlist_id=? ORDER BY taken DESC LIMIT 1",
+                        (p["playlistId"],)).fetchone()
+        items[p["playlistId"]] = json.loads(r["items"]) if r else []
+    at = con.execute("SELECT MAX(last_seen) FROM playlists WHERE service='ytm'").fetchone()[0] or time.time()
+    return {"at": at, "cost": 150, "lists": lists, "items": items}
+
+
+
 class YTM:
     """Your YouTube Music library through the Data API. Reads are cached for the run, so the
     whole library (likes + playlists) is loaded once and also used for local matching."""
@@ -297,6 +333,7 @@ class YTM:
         self._index = None
         self._hdr = None
         self._hdr_tried = False
+        self.stale_at = None   # set when the library comes from the last saved read, not YouTube
 
     def close(self):
         self.api.close()
@@ -349,11 +386,32 @@ class YTM:
         return meta, self.items(playlist_id)
 
     def load_library(self, fresh=False):
+        """Read likes and every playlist. Saved as "ytm_library" so that, when today's allowance
+        is used up, previews and Spotify-side changes still work from the last read (stale_at)."""
         if fresh:
             self._items, self._lists, self._index = {}, None, None
-        self.liked()
-        for p in self.playlists():
-            self.items(p["playlistId"])
+        saved = db.get(self.con, "ytm_library")
+        before = quota(self.con)["used"]
+        if saved and quota_left(self.con) < saved.get("cost", 150) + 20:
+            return self._use_saved(saved)
+        try:
+            self.liked()
+            for p in self.playlists():
+                self.items(p["playlistId"])
+        except QuotaOut:
+            saved = saved or library_from_db(self.con)
+            if not saved:
+                raise
+            return self._use_saved(saved)
+        self.stale_at = None
+        db.put(self.con, "ytm_library", {"at": time.time(), "cost": quota(self.con)["used"] - before, "lists": self._lists,
+                                         "items": {pid: [t["id"] for t in items] for pid, items in self._items.items()}})
+
+    def _use_saved(self, saved):
+        self.stale_at = saved["at"]
+        self._lists = saved["lists"]
+        self._items = {pid: _tracks_from_db(self.con, ids) for pid, ids in saved["items"].items()}
+        self._index = None
 
     def local_candidates(self, src: dict) -> list[dict]:
         """Songs in your own library that share an artist or a title with src (free)."""
@@ -361,11 +419,11 @@ class YTM:
             self._index = {}
             for items in self._items.values():
                 for t in items:
-                    for k in [matching.clean(a) for a in t["artists"]] + [matching.clean(t["title"])]:
+                    for k in list(matching._artists(t["artists"])) + [matching.clean(t["title"])]:
                         if k:
                             self._index.setdefault(k, {})[t["id"]] = t
         cands = {}
-        for k in [matching.clean(a) for a in src["artists"]] + [matching.clean(src["title"])]:
+        for k in list(matching._artists(src["artists"])) + [matching.clean(src["title"])]:
             cands.update(self._index.get(k, {}))
         return list(cands.values())
 

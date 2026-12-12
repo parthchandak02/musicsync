@@ -28,6 +28,11 @@ def connected(con) -> tuple[bool, bool]:
     return bool(db.get(con, "spotify_token")), bool(db.get(con, "ytm_auth"))
 
 
+def plays_sources(con) -> bool:
+    """Plays come from Spotify, and from YouTube Music only with the optional headers."""
+    return bool(db.get(con, "spotify_token")) or bool(db.get(con, "ytm_headers"))
+
+
 def first_sync_done(con) -> bool:
     return bool(con.execute("SELECT 1 FROM sync_runs WHERE kind='sync' AND dry_run=0 AND status='ok'").fetchone())
 
@@ -45,7 +50,7 @@ def scheduled_sync(force=False) -> str:
 
 def scheduled_plays() -> str:
     with db.db() as con:
-        if not any(connected(con)):
+        if not plays_sources(con):
             return "not connected yet; skipping"
     return f"run {sync.poll_plays()} done"
 
@@ -54,19 +59,27 @@ def backup(dest=None, keep=14):
     import os
     import sqlite3
     from pathlib import Path
+    if not Path(db.DB_PATH).exists():
+        raise FileNotFoundError(f"no database at {db.DB_PATH} yet; nothing to back up")
+    keep = max(1, keep)
     out = Path(dest or os.environ.get("MUSICSYNC_BACKUP_DIR") or db.DATA_DIR / "backups")
     out.mkdir(parents=True, exist_ok=True)
     dst = out / f"musicsync-{time.strftime('%Y%m%d')}.sqlite"
-    src = sqlite3.connect(db.DB_PATH)
-    d = sqlite3.connect(dst)
-    src.backup(d)
-    # Plain rollback-journal copy: a later reader (another backup tool) then leaves no -wal/-shm files
-    # behind that it owns, which would lock this app out of its own backup.
-    d.execute("PRAGMA journal_mode=DELETE")
-    d.close()
-    src.close()
+    old_mask = os.umask(0o077)   # the copy holds tokens: never readable by others, not even briefly
+    try:
+        src = sqlite3.connect(f"file:{db.DB_PATH}?mode=ro", uri=True)
+        d = sqlite3.connect(dst)
+        src.backup(d)
+        # Plain rollback-journal copy: a later reader (another backup tool) then leaves no -wal/-shm
+        # files behind that it owns, which would lock this app out of its own backup.
+        d.execute("PRAGMA journal_mode=DELETE")
+        d.close()
+        src.close()
+    finally:
+        os.umask(old_mask)
     dst.chmod(0o600)
-    for old in sorted(out.glob("musicsync-*.sqlite"))[:-keep]:
+    dated = sorted(p for p in out.glob("musicsync-*.sqlite") if p.stem[10:].isdigit())
+    for old in dated[:-keep]:
         old.unlink()
     return dst
 
@@ -90,7 +103,10 @@ def _loop():
                 with db.db() as con:
                     ready = all(connected(con))
                 if ready:
-                    log.info("backup: %s", backup())
+                    try:
+                        log.info("backup: %s", backup())
+                    except Exception:  # noqa: BLE001 - a failed backup must not cost the day's sync
+                        log.exception("backup failed")
                 log.info("sync: %s", scheduled_sync())
         except Exception:  # noqa: BLE001 - keep the schedule alive; the run row has the error
             log.exception("scheduled job failed")

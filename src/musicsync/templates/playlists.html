@@ -1,10 +1,10 @@
 {% extends "base.html" %}{% block main %}
-{% set labels = {'paired': ('Paired', 'ok'), 'create_sp': ('New on Spotify', ''), 'create_yt': ('New on YouTube', ''),
-                 'skipped': ('No songs on Spotify', 'warn'), 'off': ('Off', '')} %}
+{% set labels = {'paired': ('Paired', 'ok'), 'create_sp': ('Copy to Spotify', ''), 'create_yt': ('Copy to YouTube', ''),
+                 'waiting': ('Not matched yet', ''), 'skipped': ('No matches', 'warn'), 'dup': ('Name taken', 'warn'), 'off': ('Off', '')} %}
 <div class="pagehead"><h1>Playlists</h1>
 <nav class="seg" aria-label="Show">
 <a href="?f=all" {% if f=='all' %}aria-current="page"{% endif %}>All {{ counts.all }}</a>
-<a href="?f=on" {% if f=='on' %}aria-current="page"{% endif %}>Syncing {{ counts.on }}</a>
+<a href="?f=on" {% if f=='on' %}aria-current="page"{% endif %}>On {{ counts.on }}</a>
 <a href="?f=skipped" {% if f=='skipped' %}aria-current="page"{% endif %}>Off {{ counts.skipped }}</a></nav></div>
 
 {% if is_running %}<p class="working"><span class="dot"></span>Syncing now. Reload to see progress.</p>
@@ -16,14 +16,14 @@
 {% else %}
 <section class="panel">
 <ul class="rows">
-{% for r in rows %}{% set lab = ('No YouTube matches yet', 'warn') if r.status == 'skipped' and r.sp_id else labels.get(r.status, (r.status, '')) %}
+{% for r in rows %}{% set lab = labels.get(r.status, (r.status, '')) %}
 <li><span class="grow"><b>{{ r.name }}</b>
-<small><span class="svc sp"></span>{% if r.sp_id %}{{ r.sp_count if r.sp_count is not none else '–' }}{% elif r.status == 'create_sp' %}new{% else %}–{% endif %}
-&nbsp;·&nbsp;<span class="svc yt"></span>{% if r.yt_id %}{{ r.yt_count if r.yt_count is not none else '–' }}{% elif r.status == 'create_yt' %}new{% else %}–{% endif %}
+<small><span class="svc sp"></span>{% if r.sp_id %}{{ r.sp_count if r.sp_count is not none else '–' }}{% elif r.status == 'create_sp' %}to make{% else %}–{% endif %}
+&nbsp;·&nbsp;<span class="svc yt"></span>{% if r.yt_id %}{{ r.yt_count if r.yt_count is not none else '–' }}{% elif r.status == 'create_yt' %}to make{% else %}–{% endif %}
 {% if r.added_sp or r.added_yt %} · added {{ r.added_sp or 0 }} → Spotify, {{ r.added_yt or 0 }} → YouTube{% endif %}
 {% if r.to_sp %} · +{{ r.to_sp }} → Spotify{% endif %}{% if r.to_yt %} · +{{ r.to_yt }} → YouTube{% endif %}
 {% if r.pending_yt %} · {{ r.pending_yt }} wait for tomorrow{% endif %}</small></span>
-{% if r.on and r.status in ('skipped', 'off') %}<span class="tag ok">On next sync</span>{% elif r.on or r.status != 'off' %}<span class="tag {{ lab[1] }}">{{ lab[0] }}</span>{% endif %}
+{% if r.on and r.status in ('skipped', 'off', 'dup') %}<span class="tag ok">On next sync</span>{% elif not r.on and r.status not in ('skipped', 'off', 'dup') %}<span class="tag">Off</span>{% elif r.on or r.status != 'off' %}<span class="tag {{ lab[1] }}">{{ lab[0] }}</span>{% endif %}
 <form method="post" action="/playlists/toggle"><input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="on" value="{{ '0' if r.on else '1' }}"><input type="hidden" name="f" value="{{ f }}">
 <button class="toggle" aria-pressed="{{ 'true' if r.on else 'false' }}" aria-label="Sync {{ r.name }}"><span class="switch" aria-hidden="true"><span></span></span></button></form></li>
 {% else %}<li class="muted">None here.</li>

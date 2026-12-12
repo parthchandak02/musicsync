@@ -13,10 +13,10 @@
 <div class="cols">
 <section class="panel"><div class="ph"><h2>Top artists</h2></div>
 {% if top.artists %}<ol class="rank">{% for a in top.artists %}<li>{% if a.image %}<img src="{{ a.image }}" alt="" width="40" height="40" loading="lazy">{% endif %}<span class="grow"><b>{{ a.name }}</b>{% if a.genres %}<small>{{ a.genres|join(', ') }}</small>{% endif %}</span></li>{% endfor %}</ol>
-{% else %}<p class="empty">Shows once Spotify is connected.</p>{% endif %}</section>
+{% else %}<p class="empty">{{ 'Nothing from Spotify for this period yet.' if connected else 'Shows once Spotify is connected.' }}</p>{% endif %}</section>
 <section class="panel"><div class="ph"><h2>Top songs</h2></div>
 {% if top.tracks %}<ol class="rank">{% for t in top.tracks %}<li>{% if t.extra.image %}<img src="{{ t.extra.image }}" alt="" width="40" height="40" loading="lazy">{% endif %}<span class="grow"><b>{{ t.title }}</b><small>{{ t.artists|join(', ') }}</small></span></li>{% endfor %}</ol>
-{% else %}<p class="empty">Shows once Spotify is connected.</p>{% endif %}</section>
+{% else %}<p class="empty">{{ 'Nothing from Spotify for this period yet.' if connected else 'Shows once Spotify is connected.' }}</p>{% endif %}</section>
 <section class="panel"><div class="ph"><h2>This week</h2><span class="r">plays</span></div>
 {% if week_artists %}<ul class="rows">{% for a, n in week_artists %}<li><span class="grow">{{ a }}</span><span class="num">{{ n }}</span></li>{% endfor %}</ul>
 {% else %}<p class="empty">Plays are logged every 30 minutes once connected.</p>{% endif %}</section>

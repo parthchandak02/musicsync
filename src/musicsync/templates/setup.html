@@ -13,7 +13,7 @@
 <section class="panel">
 <div class="ph"><h2><span class="svc sp"></span>Spotify</h2>
 {% if st.spotify %}<span class="tag ok">{{ icon('check') }}Connected</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
-{% if st.spotify %}<div class="pb"><p>Signed in as <b>{{ st.spotify.name }}</b>.</p></div>
+{% if st.spotify %}<div class="pb"><p>Signed in as <b>{{ st.spotify.name }}</b>.</p>{% if st.spotify_search_wait %}<p class="note warn">Spotify paused searches until {{ st.spotify_search_wait|when }}. Likes and playlists still sync.</p>{% endif %}</div>
 <details class="pb"><summary class="btn small">{{ icon('list') }}Setup steps and keys</summary>{% endif %}
 <ol class="steps">
 <li class="{{ 'done' if st.spotify_app }}"><div class="body">
@@ -65,7 +65,7 @@
 <!-- ============================== YouTube Music ============================== -->
 <section class="panel">
 <div class="ph"><h2><span class="svc yt"></span>YouTube Music</h2>
-{% if st.ytm_ok %}<span class="tag ok">{{ icon('check') }}Connected</span>{% elif st.ytm %}<span class="tag bad">Needs attention</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
+{% if st.ytm_ok and st.ytm_quota.used >= st.ytm_quota_stop %}<span class="tag warn">Allowance used today</span>{% elif st.ytm_ok %}<span class="tag ok">{{ icon('check') }}Connected</span>{% elif st.ytm %}<span class="tag bad">Needs attention</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
 {% if st.ytm_ok %}
 <div class="pb"><p>Signed in with Google, through the official YouTube API.</p>
 <small>Today: {{ '{:,}'.format(st.ytm_quota.used) }} of {{ '{:,}'.format(st.ytm_quota_stop) }} YouTube units used (resets midnight Pacific).</small>
