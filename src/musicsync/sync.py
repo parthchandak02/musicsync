@@ -31,6 +31,7 @@ class Run:
         self.writes = 0
         self.notes: list[str] = []
         self.spotify_paused = False
+        self.to_search: set[str] = set()   # Spotify songs waiting for a YouTube search
         self.quota_out = False   # YouTube's daily limit reached: YouTube changes wait for tomorrow
 
     def count(self, key, n=1):
@@ -56,6 +57,7 @@ def _match(run: Run, from_service, src, sp, ytm):
         other, status = matching.find(run.con, from_service, src, sp, ytm)
     except QuotaOut:
         run.quota_out = run.quota_out or not run.dry
+        run.to_search.add(src["id"])
         return None, "pending"      # needs a YouTube search: a later day
     except RateLimited as e:
         if not run.spotify_paused:
@@ -366,7 +368,8 @@ def run_sync(dry_run: bool = False) -> int:
 def _quota_notes(run: Run, reads: int):
     c = run.counts
     planned, done, waiting = c.get("ytm_planned", 0), c.get("ytm_done", 0), c.get("ytm_pending", 0)
-    lookups = c.get("likes_pending", 0) + c.get("playlist_pending", 0)
+    lookups = len(run.to_search)
+    c["ytm_to_search"] = lookups
     if run.dry:
         units = planned * ytm_mod.WRITE + lookups * (ytm_mod.SEARCH + ytm_mod.WRITE + 1)
         per_day = max(1000, ytm_mod.STOP_AT - max(reads, 100) * 2)
