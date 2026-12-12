@@ -1,0 +1,13 @@
+services:
+  musicsync:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - musicsync-data:/data
+    # Only this machine can reach it; put Caddy, nginx or a Cloudflare tunnel in front for HTTPS.
+    ports:
+      - "127.0.0.1:8821:8821"
+
+volumes:
+  musicsync-data:

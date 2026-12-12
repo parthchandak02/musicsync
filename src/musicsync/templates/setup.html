@@ -1,0 +1,148 @@
+{% extends "base.html" %}{% block title %}Setup · Music sync{% endblock %}{% block main %}
+{% macro copy(value, label='Copy') -%}
+<div class="copy"><code>{{ value }}</code><button type="button" data-copy="{{ value }}" aria-label="Copy {{ value }}">{{ icon('copy') }}<span>{{ label }}</span></button></div>
+{%- endmacro %}
+{% macro ext(href, text) -%}<a class="btn" href="{{ href }}" target="_blank" rel="noopener">{{ icon('ext') }}{{ text }}</a>{%- endmacro %}
+
+<div class="pagehead"><h1>Setup</h1>
+<span class="tag {{ 'ok' if st.spotify and st.ytm else '' }}">{{ (1 if st.spotify else 0) + (1 if st.ytm else 0) }} of 2 connected</span></div>
+{% if msg %}<p class="note bad" role="alert">{{ msg }}</p>{% endif %}
+
+<div class="cols">
+<!-- ============================== Spotify ============================== -->
+<section class="panel">
+<div class="ph"><h2><span class="svc sp"></span>Spotify</h2>
+{% if st.spotify %}<span class="tag ok">{{ icon('check') }}Connected</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
+{% if st.spotify %}<div class="pb"><p>Signed in as <b>{{ st.spotify.name }}</b>.</p></div>
+<details class="pb"><summary class="btn small">{{ icon('list') }}Setup steps and keys</summary>{% endif %}
+<ol class="steps">
+<li class="{{ 'done' if st.spotify_app }}"><div class="body">
+<span class="t">Create a Spotify app</span>
+<small>Use the Spotify account you sync. It needs Premium.</small>
+<div class="actions">{{ ext('https://developer.spotify.com/dashboard/create', 'Open Spotify dashboard') }}</div>
+</div></li>
+
+<li class="{{ 'done' if st.spotify_app }}"><div class="body">
+<span class="t">Fill in the form</span>
+<small>App name</small>{{ copy('Music sync') }}
+<small>Redirect URI</small>{{ copy(redirect) }}
+<small>Which API: tick <b>Web API</b></small>
+</div></li>
+
+<li class="{{ 'done' if st.spotify_app }}"><div class="body">
+<span class="t">Paste the Client ID and secret <small>Settings › Basic Information</small></span>
+{% if st.spotify_app %}
+<div class="saved"><span class="tag ok">{{ icon('check') }}Saved</span><code>{{ st.spotify_id_masked }}</code><small>secret hidden</small></div>
+<details><summary class="btn small">{{ icon('pencil') }}Replace</summary>
+<form method="post" action="/setup/spotify-app" class="form">
+<label>Client ID<input name="client_id" required autocomplete="off" spellcheck="false"></label>
+<label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
+<button class="btn main">{{ icon('key') }}Save and sign in</button></form></details>
+{% else %}
+<form method="post" action="/setup/spotify-app" class="form">
+<label>Client ID<input name="client_id" required autocomplete="off" spellcheck="false"></label>
+<label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
+<button class="btn main">{{ icon('key') }}Save and sign in</button></form>
+{% endif %}
+</div></li>
+
+<li class="{{ 'done' if st.spotify }}"><div class="body">
+<span class="t">Sign in to Spotify</span>
+{% if st.spotify %}<small>Connected as {{ st.spotify.name }}.</small>
+<div class="actions"><a class="btn" href="/auth/spotify">{{ icon('link') }}Sign in again</a>
+<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="spotify"><button class="btn danger">{{ icon('unlink') }}Disconnect Spotify</button></form></div>
+{% elif st.spotify_app %}<div class="actions"><a class="btn main" href="/auth/spotify">{{ icon('link') }}Sign in to Spotify</a></div>
+{% else %}<small>After step 3.</small>{% endif %}
+<details><summary class="btn small">{{ icon('eye') }}What it can access</summary>
+<div class="chips">{% for s in scopes %}<code>{{ s }}</code>{% endfor %}</div>
+<small>Someone else's Spotify? Add their email under User Management in the app (up to 5 people).</small>
+</details>
+</div></li>
+</ol>
+{% if st.spotify %}</details>{% endif %}
+</section>
+
+<!-- ============================== YouTube Music ============================== -->
+<section class="panel">
+<div class="ph"><h2><span class="svc yt"></span>YouTube Music</h2>
+{% if st.ytm %}<span class="tag ok">{{ icon('check') }}Connected</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
+{% if st.ytm %}<div class="pb"><p>Signed in with {{ 'Google' if st.ytm == 'oauth' else 'browser headers' }}.</p></div>
+<details class="pb"><summary class="btn small">{{ icon('list') }}Setup steps and keys</summary>{% endif %}
+<ol class="steps">
+<li class="{{ 'done' if st.ytm_app or st.ytm }}"><div class="body">
+<span class="t">Turn on YouTube Data API v3</span>
+<small>Pick or create a Google Cloud project first.</small>
+<div class="actions">{{ ext('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'Open API page') }}</div>
+</div></li>
+
+<li class="{{ 'done' if st.ytm_app or st.ytm }}"><div class="body">
+<span class="t">Set up the consent screen</span>
+<small>Audience: External. Then <b>Publish app</b>, or the sign-in stops after 7 days.</small>
+<div class="actions">{{ ext('https://console.cloud.google.com/auth/overview', 'Consent screen') }}{{ ext('https://console.cloud.google.com/auth/audience', 'Publish') }}</div>
+</div></li>
+
+<li class="{{ 'done' if st.ytm_app or st.ytm }}"><div class="body">
+<span class="t">Create an OAuth client</span>
+<small>Application type</small>{{ copy('TVs and Limited Input devices') }}
+<small>Name</small>{{ copy('Music sync') }}
+<div class="actions">{{ ext('https://console.cloud.google.com/auth/clients/create', 'Create client') }}</div>
+</div></li>
+
+<li class="{{ 'done' if st.ytm_app or st.ytm }}"><div class="body">
+<span class="t">Paste the client ID and secret</span>
+{% if st.ytm_app %}
+<div class="saved"><span class="tag ok">{{ icon('check') }}Saved</span><code>{{ st.ytm_id_masked }}</code><small>secret hidden</small></div>
+<details><summary class="btn small">{{ icon('pencil') }}Replace</summary>
+<form method="post" action="/setup/ytm-app" class="form">
+<label>Client ID<input name="client_id" required autocomplete="off" spellcheck="false"></label>
+<label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
+<button class="btn main">{{ icon('key') }}Save and get code</button></form></details>
+{% else %}
+<form method="post" action="/setup/ytm-app" class="form">
+<label>Client ID<input name="client_id" required autocomplete="off" spellcheck="false"></label>
+<label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
+<button class="btn main">{{ icon('key') }}Save and get code</button></form>
+{% endif %}
+</div></li>
+
+<li class="{{ 'done' if st.ytm }}"><div class="body">
+<span class="t">Approve on Google</span>
+{% if st.ytm %}
+<small>Connected with {{ 'Google sign-in' if st.ytm == 'oauth' else 'browser headers' }}.</small>
+<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="ytm"><button class="btn danger">{{ icon('unlink') }}Disconnect YouTube Music</button></form>
+{% elif st.ytm_pending %}
+<small>Open the page, sign in with your YouTube Music account, enter this code:</small>
+<p class="code">{{ st.ytm_pending.user_code }}</p>
+{{ copy(st.ytm_pending.user_code, 'Copy code') }}
+<div class="actions">{{ ext(st.ytm_pending.verification_url, 'Open Google') }}
+<form method="post" action="/setup/ytm-finish"><button class="btn main">{{ icon('check') }}I approved it</button></form>
+<form method="post" action="/setup/ytm-start"><button class="btn small">{{ icon('sync') }}New code</button></form></div>
+{% elif st.ytm_app %}
+<form method="post" action="/setup/ytm-start"><button class="btn main">{{ icon('key') }}Get sign-in code</button></form>
+{% else %}<small>After step 4.</small>{% endif %}
+</div></li>
+</ol>
+{% if st.ytm %}</details>{% endif %}
+{% if not st.ytm %}
+<details class="pb"><summary class="btn small">{{ icon('list') }}Other way: browser headers</summary>
+<ol class="steps">
+<li><div class="body"><span class="t">On a computer, open music.youtube.com signed in</span></div></li>
+<li><div class="body"><span class="t">DevTools › Network, click a request named <code>browse</code></span><small>Filter</small>{{ copy('browse') }}</div></li>
+<li><div class="body"><span class="t">Copy its request headers and paste them here</span>
+<form method="post" action="/setup/ytm-headers" class="form">
+<label>Request headers<textarea name="headers" rows="6" required autocomplete="off" spellcheck="false"></textarea></label>
+<button class="btn">{{ icon('link') }}Connect with headers</button></form>
+<small>Works like your signed-in browser, so it can do more than Google sign-in. Disconnect to forget it.</small></div></li>
+</ol></details>
+{% endif %}
+</section>
+</div>
+
+{% if st.spotify_app or st.ytm_app %}
+<details class="panel"><summary class="ph"><h2>{{ icon('key') }}Saved keys</h2><span class="tw">{{ icon('chev') }}</span></summary>
+<div class="pb actions">
+{% if st.spotify_app %}<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="spotify_app"><button class="btn danger">{{ icon('x') }}Forget Spotify app keys</button></form>{% endif %}
+{% if st.ytm_app %}<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="ytm_app"><button class="btn danger">{{ icon('x') }}Forget Google client keys</button></form>{% endif %}
+</div></details>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,122 @@
+import importlib
+import json
+
+import pytest
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSICSYNC_DATA_DIR", str(tmp_path))
+    from musicsync import db, matching, sync
+    importlib.reload(db); importlib.reload(matching); importlib.reload(sync)
+    return db, matching, sync
+
+
+def T(i, title, artist, ms=200000):
+    return {"id": i, "title": title, "artists": [artist], "album": None, "duration_ms": ms}
+
+
+class FakeSp:
+    def __init__(self, liked, lists, catalog):
+        self.liked, self.lists, self.catalog = liked, lists, catalog
+        self.saved, self.added, self.created = [], {}, []
+    def saved_tracks(self):
+        for t in self.liked: yield t, None
+    def playlists(self):
+        return [{"id": k, "name": v["name"], "owner": {"id": "me"}} for k, v in self.lists.items()]
+    def playlist_tracks(self, pid): return list(self.lists[pid]["items"])
+    def search_tracks(self, q, limit=10): return [t for t in self.catalog if t["title"].lower() in q.lower()]
+    def save_tracks(self, ids): self.saved += ids; self.liked += [t for t in self.catalog if t["id"] in ids]
+    def add_to_playlist(self, pid, ids): self.added.setdefault(pid, []).extend(ids)
+    def create_playlist(self, name, desc=""):
+        self.created.append(name); return {"id": "sp-new"}
+
+
+class FakeYt:
+    def __init__(self, liked, lists, catalog):
+        self.liked_, self.lists, self.catalog = liked, lists, catalog
+        self.likes, self.added, self.created = [], {}, []
+    def liked(self): return iter(list(self.liked_))
+    def playlists(self): return [{"playlistId": k, "title": v["name"]} for k, v in self.lists.items()]
+    def playlist(self, pid): return {"owned": True}, list(self.lists[pid]["items"])
+    def search_songs(self, q, limit=10): return [t for t in self.catalog if t["title"].lower() in q.lower()]
+    def like(self, vid): self.likes.append(vid); self.liked_ += [t for t in self.catalog if t["id"] == vid]
+    def add_to_playlist(self, pid, ids): self.added.setdefault(pid, []).extend(ids)
+    def create_playlist(self, name, desc=""):
+        self.created.append(name); return "yt-new"
+
+
+def setup_world():
+    a_sp, a_yt = T("s1", "Yellow", "Coldplay"), T("v1", "Yellow", "Coldplay", 201000)
+    b_sp, b_yt = T("s2", "Tum Hi Ho", "Arijit Singh"), T("v2", "Tum Hi Ho (From \"Aashiqui 2\")", "Arijit Singh")
+    c_sp, c_yt = T("s3", "Levitating", "Dua Lipa"), T("v3", "Levitating", "Dua Lipa")
+    sp = FakeSp([a_sp], {"p1": {"name": "Road trip", "items": [a_sp, c_sp]}}, [a_sp, b_sp, c_sp])
+    yt = FakeYt([b_yt], {"y1": {"name": "Gym", "items": [b_yt]}}, [a_yt, b_yt, c_yt])
+    return sp, yt
+
+
+def test_score_handles_noise(env):
+    _, matching, _ = env
+    assert matching.score(T("a", "Tum Hi Ho", "Arijit Singh"), T("b", 'Tum Hi Ho (From "Aashiqui 2")', "Arijit Singh")) >= matching.AUTO
+    assert matching.score(T("a", "Yellow", "Coldplay"), T("b", "Clocks", "Coldplay")) < matching.REVIEW
+
+
+def test_dry_run_changes_nothing(env):
+    db, _, sync = env
+    sp, yt = setup_world()
+    with db.db() as con:
+        db.put(con, "spotify_user", {"id": "me"})
+        run = sync.Run(con, dry_run=True)
+        sync.sync_likes(run, sp, yt); sync.sync_playlists(run, sp, yt)
+        assert not sp.saved and not yt.likes and not yt.added and not sp.created and not yt.created
+        n = con.execute("SELECT COUNT(*) FROM sync_actions WHERE run_id=?", (run.id,)).fetchone()[0]
+        assert n >= 4
+
+
+def test_sync_adds_both_ways_and_respects_removals(env):
+    db, _, sync = env
+    sp, yt = setup_world()
+    with db.db() as con:
+        db.put(con, "spotify_user", {"id": "me"})
+        run = sync.Run(con, dry_run=False)
+        sync.sync_likes(run, sp, yt); sync.sync_playlists(run, sp, yt)
+        assert yt.likes == ["v1"] and sp.saved == ["s2"]
+        assert yt.created == ["Road trip"] and sp.created == ["Gym"]
+        assert yt.added["yt-new"] == ["v1", "v3"] and sp.added["sp-new"] == ["s2"]
+
+        # the user un-likes Yellow on YouTube Music: it must not come back
+        yt.liked_ = [t for t in yt.liked_ if t["id"] != "v1"]
+        # and the synced Road trip copy now has v3 removed on YTM
+        yt.lists["yt-new"] = {"name": "Road trip", "items": [T("v1", "Yellow", "Coldplay", 201000)]}
+        sp.lists["sp-new"] = {"name": "Gym", "items": [T("s2", "Tum Hi Ho", "Arijit Singh")]}
+        yt.likes.clear(); yt.added.clear(); sp.added.clear(); sp.saved.clear()
+        run2 = sync.Run(con, dry_run=False)
+        sync.sync_likes(run2, sp, yt); sync.sync_playlists(run2, sp, yt)
+        assert yt.likes == [] and sp.saved == []
+        assert yt.added == {} and sp.added == {}
+
+
+def test_password_sign_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSICSYNC_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MUSICSYNC_AUTH", "password")
+    monkeypatch.setenv("MUSICSYNC_PASSWORD", "open sesame")
+    monkeypatch.setenv("MUSICSYNC_SCHEDULER", "0")
+    from musicsync import config, db, jobs, web
+    for m in (db, config, jobs, web):
+        importlib.reload(m)
+    from fastapi.testclient import TestClient
+    c = TestClient(web.app, base_url="http://127.0.0.1:8821")
+    r = c.get("/setup", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/login")
+    assert c.post("/sync", data={"dry": "1"}, follow_redirects=False).status_code == 401
+    r = c.post("/login", data={"password": "nope", "next": "/setup"}, follow_redirects=False)
+    assert "Wrong" in r.headers["location"] or "Wrong%20password" in r.headers["location"]
+    r = c.post("/login", data={"password": "open sesame", "next": "/setup"}, follow_redirects=False)
+    assert r.headers["location"] == "/setup"
+    assert c.get("/setup").status_code == 200
+    # a cross-site POST is refused even when signed in
+    assert c.post("/playlists/toggle", data={"spotify_id": "x"}, headers={"origin": "https://evil.example"}).status_code == 403
+    # secrets are never echoed back
+    c.post("/setup/spotify-app", data={"client_id": "abcdefghijklmnopqrstuvwxyz", "client_secret": "TOPSECRET123"}, follow_redirects=False)
+    html = c.get("/setup").text
+    assert "TOPSECRET123" not in html and "abcdefghijklmnopqrstuvwxyz" not in html

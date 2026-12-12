@@ -1,0 +1,27 @@
+{
+  "base": "http://127.0.0.1:8823",
+  "out": "ux-out",
+  "errorText": "Internal Server Error",
+  "routes": [
+    "/",
+    "/setup",
+    "/stats",
+    "/playlists",
+    "/review",
+    "/runs/1",
+    "/runs/2",
+    "/login"
+  ],
+  "viewports": [
+    "390x844",
+    "1024x768",
+    "1440x900"
+  ],
+  "schemes": [
+    "dark",
+    "light"
+  ],
+  "tapMin": 44,
+  "tapFloor": 24,
+  "textMin": 12
+}

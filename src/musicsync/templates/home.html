@@ -1,0 +1,46 @@
+{% extends "base.html" %}{% block main %}
+{% if not st.spotify or not st.ytm %}
+<div class="pagehead"><h1>Connect your apps</h1></div>
+<section class="panel">
+<ul class="rows links">
+<li><a href="/setup"><span class="svc sp"></span><span class="grow"><b>Spotify</b><small>{{ st.spotify.name if st.spotify else 'Not connected' }}</small></span>{% if st.spotify %}<span class="tag ok">Connected</span>{% endif %}<span class="chev">{{ icon('chev') }}</span></a></li>
+<li><a href="/setup"><span class="svc yt"></span><span class="grow"><b>YouTube Music</b><small>{{ 'Connected' if st.ytm else 'Not connected' }}</small></span>{% if st.ytm %}<span class="tag ok">Connected</span>{% endif %}<span class="chev">{{ icon('chev') }}</span></a></li>
+</ul>
+<div class="pb"><a class="btn main" href="/setup">{{ icon('link') }}Start setup</a></div>
+</section>
+{% else %}
+<section class="panel">
+<div class="pair">
+<div><b>{{ likes.get('spotify', '–') }}</b><small><span class="svc sp"></span>Spotify likes</small></div>
+{{ icon('sync') }}
+<div><b>{{ likes.get('ytm', '–') }}</b><small><span class="svc yt"></span>YouTube Music likes</small></div></div>
+<div class="hero-foot">
+<small>{{ links|n('playlist') }} paired · daily at {{ sync_at() }}</small>
+{% if review %}<a class="btn small" href="/review">{{ icon('flag') }}{{ review|n('song') }} to check</a>{% endif %}
+{% if is_running %}<p class="working"><span class="dot"></span>Syncing now. Reload to see progress.</p>
+{% else %}
+<form method="post" action="/sync" class="actions">
+{% if first %}
+<button class="btn main" name="dry" value="1">{{ icon('eye') }}Preview sync</button>
+<button class="btn" name="dry" value="0">{{ icon('sync') }}Sync now</button>
+{% else %}
+<button class="btn main" name="dry" value="0">{{ icon('sync') }}Sync now</button>
+<button class="btn" name="dry" value="1">{{ icon('eye') }}Preview</button>
+{% endif %}
+</form>
+{% if first %}<small>Preview lists every change first. Nothing is ever removed or unliked.</small>{% endif %}
+{% endif %}
+</div>
+</section>
+{% endif %}
+{% if runs %}
+<section class="panel"><div class="ph"><h2>Runs</h2></div>
+<ul class="rows links">
+{% for r in runs %}{% set s = r.summary|fromjson %}
+<li><a href="/runs/{{ r.id }}">
+<span class="grow"><b>{{ r.started|when }}</b>
+<small>{% if r.status=='error' %}Stopped with an error{% elif r.status=='running' %}Running{% else %}{{ (s.get('liked_on_ytm',0) + s.get('liked_on_spotify',0))|n('like') }} · {{ (s.get('added_to_ytm_playlists',0) + s.get('added_to_spotify_playlists',0))|n('playlist song') }}{% endif %}</small></span>
+<span class="tag {{ 'bad' if r.status=='error' else '' if r.dry_run or r.status=='running' else 'ok' }}">{{ 'Failed' if r.status=='error' else 'Running' if r.status=='running' else 'Preview' if r.dry_run else 'Done' }}</span><span class="chev">{{ icon('chev') }}</span></a></li>
+{% endfor %}</ul></section>
+{% endif %}
+{% endblock %}

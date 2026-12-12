@@ -1,0 +1,5 @@
+# Caddy gets the HTTPS certificate by itself. Point your domain's DNS at this server first.
+music.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8821
+}

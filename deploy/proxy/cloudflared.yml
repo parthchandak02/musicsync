@@ -1,0 +1,8 @@
+# Cloudflare Tunnel: no open ports. cloudflared tunnel create musicsync
+#                                    cloudflared tunnel route dns musicsync music.example.com
+tunnel: <TUNNEL-ID>
+credentials-file: /etc/cloudflared/<TUNNEL-ID>.json
+ingress:
+  - hostname: music.example.com
+    service: http://127.0.0.1:8821
+  - service: http_status:404

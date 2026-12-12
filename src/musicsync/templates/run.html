@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% block main %}{% set s = run.summary|fromjson %}
+<a class="back" href="/">‹ Home</a>
+<div class="pagehead"><h1>{{ 'Preview' if run.dry_run else 'Sync' }}</h1>
+<span class="tag {{ 'bad' if run.status=='error' else '' if run.dry_run else 'ok' }}">{{ run.started|when }}</span></div>
+{% if run.status=='error' %}<pre class="err">{{ run.error }}</pre>{% endif %}
+{% if run.dry_run %}<p class="note">Nothing was changed. This is what a real sync would do.</p>{% endif %}
+{% for n in s.get('notes', []) %}<p class="note">{{ n }}</p>{% endfor %}
+<section class="panel"><dl class="tiles first">
+<div><dt><span class="svc sp"></span>Likes</dt><dd>{{ s.get('spotify_likes','–') }}</dd></div>
+<div><dt><span class="svc yt"></span>Likes</dt><dd>{{ s.get('ytm_likes','–') }}</dd></div>
+<div><dt>Playlists</dt><dd>{{ s.get('playlists_synced','–') }}</dd></div>
+<div><dt>To check</dt><dd>{{ s.get('likes_review',0) + s.get('playlist_review',0) }}</dd></div>
+<div><dt>Not found</dt><dd>{{ s.get('likes_none',0) + s.get('playlist_none',0) }}</dd></div>
+</dl></section>
+{% for label, items in groups.items() %}
+<details class="panel" {% if loop.first %}open{% endif %}><summary class="ph"><h2>{{ label }}</h2><span class="r"><span class="tag">{{ items|length }}</span><span class="tw">{{ icon('chev') }}</span></span></summary>
+<ul class="rows plain">{% for a in items[:500] %}<li>{{ a.detail }}</li>{% endfor %}
+{% if items|length > 500 %}<li class="muted">and {{ items|length - 500 }} more</li>{% endif %}</ul></details>
+{% else %}<section class="panel"><p class="empty">No changes needed.</p></section>
+{% endfor %}
+{% endblock %}

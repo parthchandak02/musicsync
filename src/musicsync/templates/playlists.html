@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block main %}
+<div class="pagehead"><h1>Playlists</h1>{% if links %}<span class="tag">{{ links|length|n('pair') }}</span>{% endif %}</div>
+<section class="panel">
+{% if not links %}<p class="empty">Playlists you own are paired by name on the first real sync. Missing copies are made private.</p>{% endif %}
+<ul class="rows">
+{% for l in links %}
+<li><span class="grow"><b>{{ l.name }}</b><small><span class="svc sp"></span> {{ l.sp_count if l.sp_count is not none else '–' }} · <span class="svc yt"></span> {{ l.yt_count if l.yt_count is not none else '–' }} songs</small></span>
+<form method="post" action="/playlists/toggle"><input type="hidden" name="spotify_id" value="{{ l.spotify_id }}">
+<button class="toggle" aria-pressed="{{ 'true' if l.enabled else 'false' }}" aria-label="Sync {{ l.name }}"><span class="switch" aria-hidden="true"><span></span></span></button></form></li>
+{% endfor %}</ul></section>
+{% endblock %}

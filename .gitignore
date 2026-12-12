@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+data/
+.env
+ux-out/
+*.sqlite*
+.pytest_cache/
+.env.*
+!.env.example
+secret.key
+backups/

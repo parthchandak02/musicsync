@@ -1,0 +1,24 @@
+{% from "icons.html" import icon %}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex"><meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f4f6f4" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0e1412" media="(prefers-color-scheme: dark)">
+<title>{% block title %}Music sync{% endblock %}</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/app.css?v=2">
+<script src="/static/app.js?v=2" defer></script>
+</head><body>
+{% block header %}
+<header class="top"><a class="brand" href="/"><img src="/static/icon.svg" alt="" width="30" height="30">Music sync</a>
+<nav class="tabs" aria-label="Sections">
+<a href="/" {% if nav=='home' %}aria-current="page"{% endif %}>{{ icon('home') }}<span>Home</span></a>
+<a href="/stats" {% if nav=='stats' %}aria-current="page"{% endif %}>{{ icon('chart') }}<span>Stats</span></a>
+<a href="/playlists" {% if nav=='playlists' %}aria-current="page"{% endif %}>{{ icon('list') }}<span>Playlists</span></a>
+<a href="/review" {% if nav=='review' %}aria-current="page"{% endif %}>{{ icon('flag') }}<span>Review</span></a>
+<a href="/setup" {% if nav=='setup' %}aria-current="page"{% endif %}>{{ icon('gear') }}<span>Setup</span></a>
+</nav>
+{% if AUTH == 'password' %}<form method="post" action="/logout" class="signout"><button class="btn small" aria-label="Sign out">{{ icon('out') }}</button></form>{% endif %}
+</header>
+{% endblock %}
+<main>{% block main %}{% endblock %}</main>
+</body></html>

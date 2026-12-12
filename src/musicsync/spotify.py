@@ -1,0 +1,164 @@
+"""Small Spotify Web API client (Authorization Code flow, refresh token kept server-side).
+
+Written for the 2026 API: playlist contents at /playlists/{id}/items (each entry's track under
+`item`, older `track` as fallback), library writes through PUT /me/library?uris=... (max 40),
+new playlists through POST /me/playlists, search limit max 10."""
+from __future__ import annotations
+
+import base64
+import time
+from urllib.parse import urlencode
+
+import httpx
+
+from . import db
+
+AUTH_URL = "https://accounts.spotify.com/authorize"
+TOKEN_URL = "https://accounts.spotify.com/api/token"
+API = "https://api.spotify.com/v1"
+SCOPES = " ".join([
+    "playlist-read-private", "playlist-read-collaborative", "playlist-modify-private", "playlist-modify-public",
+    "user-library-read", "user-library-modify", "user-read-recently-played", "user-top-read", "user-read-private",
+])
+
+
+class SpotifyError(RuntimeError):
+    pass
+
+
+def creds(con):
+    c = db.get(con, "spotify_app") or {}
+    return c.get("client_id"), c.get("client_secret")
+
+
+def authorize_url(con, redirect_uri: str, state: str) -> str:
+    cid, _ = creds(con)
+    return AUTH_URL + "?" + urlencode({"client_id": cid, "response_type": "code", "redirect_uri": redirect_uri,
+                                       "scope": SCOPES, "state": state, "show_dialog": "true"})
+
+
+def _token_request(con, data: dict) -> dict:
+    cid, secret = creds(con)
+    basic = base64.b64encode(f"{cid}:{secret}".encode()).decode()
+    r = httpx.post(TOKEN_URL, data=data, headers={"Authorization": f"Basic {basic}"}, timeout=30)
+    if r.status_code != 200:
+        raise SpotifyError(f"token request failed: {r.status_code} {r.text[:200]}")
+    return r.json()
+
+
+def exchange_code(con, code: str, redirect_uri: str) -> None:
+    tok = _token_request(con, {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri})
+    tok["expires_at"] = time.time() + tok.get("expires_in", 3600) - 60
+    db.put(con, "spotify_token", tok)
+    me = Spotify(con).get("/me")
+    db.put(con, "spotify_user", {"id": me["id"], "name": me.get("display_name") or me["id"]})
+
+
+class Spotify:
+    def __init__(self, con):
+        self.con = con
+        self.http = httpx.Client(base_url=API, timeout=30)
+
+    def _access_token(self) -> str:
+        tok = db.get(self.con, "spotify_token")
+        if not tok:
+            raise SpotifyError("Spotify is not connected")
+        if time.time() >= tok.get("expires_at", 0):
+            new = _token_request(self.con, {"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]})
+            tok.update(new)  # a new refresh_token may or may not come back
+            tok["expires_at"] = time.time() + new.get("expires_in", 3600) - 60
+            db.put(self.con, "spotify_token", tok)
+        return tok["access_token"]
+
+    def request(self, method: str, path: str, **kw):
+        for attempt in range(6):
+            r = self.http.request(method, path, headers={"Authorization": f"Bearer {self._access_token()}"}, **kw)
+            if r.status_code == 429:
+                time.sleep(min(int(r.headers.get("Retry-After", "2")) + 1, 60))
+                continue
+            if r.status_code >= 500 and attempt < 3:
+                time.sleep(2 * (attempt + 1))
+                continue
+            if r.status_code >= 400:
+                raise SpotifyError(f"{method} {path}: {r.status_code} {r.text[:300]}")
+            return r.json() if r.content and r.headers.get("content-type", "").startswith("application/json") else None
+        raise SpotifyError(f"{method} {path}: rate limited")
+
+    def get(self, path, **params):
+        return self.request("GET", path, params=params or None)
+
+    def pages(self, path, **params):
+        data = self.get(path, **params)
+        while True:
+            yield from data.get("items", [])
+            nxt = data.get("next")
+            if not nxt:
+                return
+            data = self.request("GET", nxt.replace(API, ""))
+
+    # --- reads -------------------------------------------------------------------------------
+    def me(self):
+        return self.get("/me")
+
+    def saved_tracks(self):
+        for it in self.pages("/me/tracks", limit=50):
+            t = it.get("track") or it.get("item")
+            if t and t.get("id"):
+                yield norm(t), it.get("added_at")
+
+    def playlists(self):
+        yield from self.pages("/me/playlists", limit=50)
+
+    def playlist_tracks(self, playlist_id):
+        for it in self.pages(f"/playlists/{playlist_id}/items", limit=100, additional_types="track"):
+            t = it.get("item") or it.get("track")
+            if t and t.get("id") and t.get("type", "track") == "track" and not it.get("is_local"):
+                yield norm(t)
+
+    def recently_played(self, after_ms: int | None = None):
+        params = {"limit": 50}
+        if after_ms:
+            params["after"] = after_ms
+        return self.get("/me/player/recently-played", **params).get("items", [])
+
+    def top(self, kind: str, time_range: str, limit=50):
+        return self.get(f"/me/top/{kind}", time_range=time_range, limit=limit).get("items", [])
+
+    def search_tracks(self, q: str, limit=10):
+        data = self.get("/search", q=q, type="track", limit=limit)
+        return [norm(t) for t in data.get("tracks", {}).get("items", []) if t and t.get("id")]
+
+    # --- writes ------------------------------------------------------------------------------
+    def save_tracks(self, ids):
+        ids = list(ids)
+        for i in range(0, len(ids), 40):
+            uris = ",".join(f"spotify:track:{x}" for x in ids[i:i + 40])
+            self.request("PUT", "/me/library", params={"uris": uris})
+
+    def create_playlist(self, name, description=""):
+        return self.request("POST", "/me/playlists", json={"name": name, "public": False, "description": description})
+
+    def add_to_playlist(self, playlist_id, ids):
+        ids = list(ids)
+        for i in range(0, len(ids), 100):
+            self.request("POST", f"/playlists/{playlist_id}/items",
+                         json={"uris": [f"spotify:track:{x}" for x in ids[i:i + 100]]})
+
+
+def norm(t: dict) -> dict:
+    album = t.get("album") or {}
+    imgs = album.get("images") or []
+    return {
+        "id": t["id"],
+        "title": t.get("name") or "",
+        "artists": [a.get("name") for a in t.get("artists", []) if a.get("name")],
+        "album": album.get("name"),
+        "duration_ms": t.get("duration_ms"),
+        "isrc": (t.get("external_ids") or {}).get("isrc"),
+        "extra": {k: v for k, v in {
+            "explicit": t.get("explicit"),
+            "image": imgs[0]["url"] if imgs else None,
+            "release_date": album.get("release_date"),
+            "artist_ids": [a.get("id") for a in t.get("artists", [])],
+        }.items() if v is not None},
+    }

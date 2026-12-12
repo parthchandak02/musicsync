@@ -1,0 +1,152 @@
+"""Find the same song on the other service.
+
+Score = title similarity (after stripping "Remastered", "feat." and the like) + artist overlap +
+duration closeness. Spotify -> YTM tries ISRC-free search (YTM has no ISRC); YTM -> Spotify
+searches with track:/artist: filters. Results are cached in track_matches, so each song is only
+searched once; low scores go to the review list instead of being added."""
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from difflib import SequenceMatcher
+
+from . import db
+
+AUTO = 0.82     # add without asking
+REVIEW = 0.6    # show in the review list
+
+_NOISE = re.compile(
+    r"\s*[\(\[][^\)\]]*(remaster|version|edit|mono|stereo|deluxe|feat\.?|ft\.?|with |from |official|audio|video|lyric)[^\)\]]*[\)\]]",
+    re.I)
+_DASH = re.compile(r"\s+-\s+.*(remaster|version|edit|live|mono|stereo|from).*$", re.I)
+_FEAT = re.compile(r"\s+(feat\.?|ft\.?|featuring)\s+.*$", re.I)
+
+
+def clean(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode() or (s or "")
+    s = _NOISE.sub("", s)
+    s = _DASH.sub("", s)
+    s = _FEAT.sub("", s)
+    s = re.sub(r"[^\w\s]", " ", s.lower())
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _sim(a: str, b: str) -> float:
+    a, b = clean(a), clean(b)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    r = SequenceMatcher(None, a, b).ratio()
+    if a in b or b in a:
+        r = max(r, 0.9)
+    return r
+
+
+def score(src: dict, cand: dict) -> float:
+    title = _sim(src["title"], cand["title"])
+    sa = {clean(x) for x in src["artists"]} - {""}
+    ca = {clean(x) for x in cand["artists"]} - {""}
+    if sa and ca:
+        overlap = len(sa & ca) / min(len(sa), len(ca))
+        if not overlap:  # names can be joined differently ("A & B" vs ["A","B"])
+            overlap = max(_sim(" ".join(sorted(sa)), " ".join(sorted(ca))), 0.0)
+            overlap = overlap if overlap > 0.7 else overlap * 0.5
+    else:
+        overlap = 0.5
+    d1, d2 = src.get("duration_ms"), cand.get("duration_ms")
+    if d1 and d2:
+        diff = abs(d1 - d2) / 1000
+        dur = 1.0 if diff <= 3 else 0.8 if diff <= 8 else 0.4 if diff <= 20 else 0.0
+    else:
+        dur = 0.6
+    total = 0.5 * title + 0.35 * overlap + 0.15 * dur
+    if title < 0.7:  # a different song by the same artist must never pass
+        total = min(total, title * 0.8)
+    return round(total, 3)
+
+
+def cached(con, from_service, source_id):
+    r = con.execute("SELECT * FROM track_matches WHERE from_service=? AND source_id=?",
+                    (from_service, source_id)).fetchone()
+    return dict(r) if r else None
+
+
+def known_pair(con, from_service, source_id):
+    """A match the other direction already found (e.g. liked on both sides)."""
+    col_src, col_dst = ("spotify_id", "ytm_id") if from_service == "spotify" else ("ytm_id", "spotify_id")
+    r = con.execute(f"SELECT {col_dst} AS dst FROM track_matches WHERE {col_src}=? AND status='ok' AND {col_dst} IS NOT NULL",
+                    (source_id,)).fetchone()
+    return r["dst"] if r else None
+
+
+def save(con, from_service, src_id, best, conf, status, cands, method="search"):
+    sp, yt = (src_id, best["id"] if best else None) if from_service == "spotify" else (best["id"] if best else None, src_id)
+    con.execute(
+        """INSERT INTO track_matches (spotify_id, ytm_id, confidence, method, status, from_service, source_id, candidates, updated)
+           VALUES (?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(from_service, source_id) DO UPDATE SET spotify_id=excluded.spotify_id, ytm_id=excluded.ytm_id,
+             confidence=excluded.confidence, method=excluded.method, status=excluded.status,
+             candidates=excluded.candidates, updated=excluded.updated""",
+        (sp, yt, conf, method, status, from_service, src_id,
+         json.dumps([{**c, "score": s} for c, s in cands[:5]]), db.now()))
+
+
+def find(con, from_service: str, src: dict, sp, ytm):
+    """Return (other_id or None, status). Uses the cache; searches the other service if needed."""
+    c = cached(con, from_service, src["id"])
+    stale_none = c and c["status"] == "none" and db.now() - c["updated"] > 30 * 86400
+    if c and not stale_none:
+        other = c["ytm_id"] if from_service == "spotify" else c["spotify_id"]
+        return (other if c["status"] == "ok" else None), c["status"]
+    pair = known_pair(con, from_service, src["id"])
+    if pair:
+        save(con, from_service, src["id"], {"id": pair}, 1.0, "ok", [], method="pair")
+        return pair, "ok"
+
+    artist = src["artists"][0] if src["artists"] else ""
+    cands = []
+    if from_service == "spotify":
+        for q in (f"{src['title']} {artist}", clean(src["title"]) + " " + artist):
+            cands += ytm.search_songs(q, limit=10)
+            if cands:
+                break
+    else:
+        if src.get("isrc"):
+            cands += sp.search_tracks(f"isrc:{src['isrc']}", limit=5)
+        t = clean(src["title"]).replace('"', "")
+        cands += sp.search_tracks(f'track:"{t}" artist:"{artist}"' if artist else f'track:"{t}"', limit=10)
+        if not cands:
+            cands += sp.search_tracks(f"{t} {artist}", limit=10)
+
+    other_service = "ytm" if from_service == "spotify" else "spotify"
+    seen, scored = set(), []
+    for cand in cands:
+        if cand["id"] in seen:
+            continue
+        seen.add(cand["id"])
+        db.upsert_track(con, other_service, cand)
+        scored.append((cand, score(src, cand)))
+    scored.sort(key=lambda x: -x[1])
+    if scored and scored[0][1] >= AUTO:
+        best, conf = scored[0]
+        save(con, from_service, src["id"], best, conf, "ok", scored)
+        return best["id"], "ok"
+    if scored and scored[0][1] >= REVIEW:
+        save(con, from_service, src["id"], scored[0][0], scored[0][1], "review", scored)
+        return None, "review"
+    save(con, from_service, src["id"], None, scored[0][1] if scored else 0.0, "none", scored)
+    return None, "none"
+
+
+def resolve(con, from_service, source_id, other_id: str | None) -> None:
+    """Manual decision from the review list: other_id = chosen candidate, None = no match."""
+    if other_id:
+        sp, yt = (source_id, other_id) if from_service == "spotify" else (other_id, source_id)
+        con.execute("UPDATE track_matches SET spotify_id=?, ytm_id=?, status='ok', method='manual', confidence=1.0, updated=? "
+                    "WHERE from_service=? AND source_id=?", (sp, yt, db.now(), from_service, source_id))
+    else:
+        con.execute("UPDATE track_matches SET status='rejected', updated=? WHERE from_service=? AND source_id=?",
+                    (db.now(), from_service, source_id))
+    con.commit()
