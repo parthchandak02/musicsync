@@ -11,16 +11,12 @@ import json
 import traceback
 
 from . import db, matching
-from .spotify import Spotify
+from .spotify import RateLimited, Spotify
 from . import ytm as ytm_mod
 from .ytm import YTM, QuotaOut, YTMError
 
-MAX_SEARCHES = 1500    # new song lookups per run; the rest continue tomorrow
+MAX_SEARCHES = 500     # new song lookups per run (Spotify search is slow on purpose); the rest continue tomorrow
 MAX_WRITES = 1500      # safety cap on changes per run
-
-
-class Budget(Exception):
-    pass
 
 
 class Run:
@@ -34,6 +30,7 @@ class Run:
         self.searches = 0
         self.writes = 0
         self.notes: list[str] = []
+        self.spotify_paused = False
         self.quota_out = False   # YouTube's daily limit reached: YouTube changes wait for tomorrow
 
     def count(self, key, n=1):
@@ -51,14 +48,21 @@ class Run:
 
 def _match(run: Run, from_service, src, sp, ytm):
     if not matching.cached(run.con, from_service, src["id"]) and not matching.known_pair(run.con, from_service, src["id"]):
-        if run.searches >= MAX_SEARCHES:
-            raise Budget()
-        run.searches += 1
+        if from_service == "ytm":   # Spotify searches: capped per run (YouTube's are capped by the quota)
+            if run.searches >= MAX_SEARCHES or run.spotify_paused:
+                return None, "later"    # not cached: looked up on a later run
+            run.searches += 1
     try:
         other, status = matching.find(run.con, from_service, src, sp, ytm)
     except QuotaOut:
         run.quota_out = run.quota_out or not run.dry
-        return None, "pending"      # not cached: looked up on a later day
+        return None, "pending"      # needs a YouTube search: a later day
+    except RateLimited as e:
+        if not run.spotify_paused:
+            run.spotify_paused = True
+            h = max(1, round(e.wait / 3600))
+            run.notes.append(f"Spotify paused searches for about {h} hour{'s' if h > 1 else ''}; those songs are looked up on a later run.")
+        return None, "later"
     run.con.commit()
     return other, status
 
@@ -341,12 +345,12 @@ def run_sync(dry_run: bool = False) -> int:
                 reads = ytm_mod.quota(con)["used"] - used_before
                 sync_likes(run, sp, ytm)
                 sync_playlists(run, sp, ytm)
-            except Budget:
-                run.notes.append(f"looked up {MAX_SEARCHES} new songs; the rest continue next run")
             except QuotaOut:
                 run.quota_out = True
                 run.notes.append("YouTube's daily limit was reached while reading your library; the sync continues tomorrow")
                 reads = ytm_mod.quota(con)["used"] - used_before
+            if run.searches >= MAX_SEARCHES:
+                run.notes.append(f"Looked up {MAX_SEARCHES} new songs; the rest continue next run.")
             run.count("ytm_quota_used", ytm_mod.quota(con)["used"] - used_before)
             _quota_notes(run, reads)
             run.finish("ok")

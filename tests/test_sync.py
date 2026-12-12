@@ -200,3 +200,19 @@ def test_old_browser_login_moves_to_optional_headers(tmp_path, monkeypatch):
         db.put(con, "ytm_auth", {"kind": "browser", "headers": {"cookie": "x"}})
         ytm.migrate_settings(con)
         assert db.get(con, "ytm_auth") is None and db.get(con, "ytm_headers") == {"cookie": "x"}
+
+
+def test_spotify_search_pause_waits_without_failing(env):
+    db, _, sync = env
+    from musicsync.spotify import RateLimited
+    sp, yt = setup_world()
+    def paused(q, limit=10):
+        raise RateLimited("wait", 86000)
+    sp.search_tracks = paused
+    with db.db() as con:
+        db.put(con, "spotify_user", {"id": "me"})
+        run = sync.Run(con, dry_run=False)
+        sync.sync_likes(run, sp, yt); sync.sync_playlists(run, sp, yt)
+        assert run.counts.get("likes_later") == 1 and "Spotify paused" in run.notes[0]
+        assert yt.likes == ["v1"]   # the other direction still works
+        assert con.execute("SELECT COUNT(*) FROM track_matches WHERE from_service='ytm'").fetchone()[0] == 0

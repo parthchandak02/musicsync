@@ -26,6 +26,15 @@ class SpotifyError(RuntimeError):
     pass
 
 
+class RateLimited(SpotifyError):
+    def __init__(self, msg, wait):
+        super().__init__(msg)
+        self.wait = wait
+
+
+SEARCH_GAP = 1.5   # seconds between searches; faster bursts got a 24-hour search ban
+
+
 def creds(con):
     c = db.get(con, "spotify_app") or {}
     return c.get("client_id"), c.get("client_secret")
@@ -74,7 +83,12 @@ class Spotify:
         for attempt in range(6):
             r = self.http.request(method, path, headers={"Authorization": f"Bearer {self._access_token()}"}, **kw)
             if r.status_code == 429:
-                time.sleep(min(int(r.headers.get("Retry-After", "2")) + 1, 60))
+                wait = int(r.headers.get("Retry-After", "2") or 2)
+                if wait > 120:  # a long pause (it can be a day): stop asking, carry on tomorrow
+                    if path == "/search":
+                        db.put(self.con, "spotify_search_wait", time.time() + wait)
+                    raise RateLimited(f"{method} {path}: Spotify asked to wait {wait // 3600}h {wait % 3600 // 60}m", wait)
+                time.sleep(wait + 1)
                 continue
             if r.status_code >= 500 and attempt < 3:
                 time.sleep(2 * (attempt + 1))
@@ -82,7 +96,7 @@ class Spotify:
             if r.status_code >= 400:
                 raise SpotifyError(f"{method} {path}: {r.status_code} {r.text[:300]}")
             return r.json() if r.content and r.headers.get("content-type", "").startswith("application/json") else None
-        raise SpotifyError(f"{method} {path}: rate limited")
+        raise RateLimited(f"{method} {path}: rate limited", 60)
 
     def get(self, path, **params):
         return self.request("GET", path, params=params or None)
@@ -125,6 +139,13 @@ class Spotify:
         return self.get(f"/me/top/{kind}", time_range=time_range, limit=limit).get("items", [])
 
     def search_tracks(self, q: str, limit=10):
+        until = db.get(self.con, "spotify_search_wait") or 0
+        if until > time.time():
+            raise RateLimited("Spotify search is paused", int(until - time.time()))
+        gap = SEARCH_GAP - (time.time() - getattr(self, "_last_search", 0))
+        if gap > 0:
+            time.sleep(gap)
+        self._last_search = time.time()
         data = self.get("/search", q=q, type="track", limit=limit)
         return [norm(t) for t in data.get("tracks", {}).get("items", []) if t and t.get("id")]
 

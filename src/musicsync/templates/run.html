@@ -11,6 +11,7 @@
 <div><dt>Playlists</dt><dd>{{ s.get('playlists_synced','–') }}</dd></div>
 <div><dt>To check</dt><dd>{{ s.get('likes_review',0) + s.get('playlist_review',0) }}</dd></div>
 <div><dt>Not found</dt><dd>{{ s.get('likes_none',0) + s.get('playlist_none',0) }}</dd></div>
+<div><dt>Look up later</dt><dd>{{ s.get('likes_later',0) + s.get('playlist_later',0) + s.get('likes_pending',0) + s.get('playlist_pending',0) }}</dd></div>
 </dl></section>
 {% for label, items in groups.items() %}
 <details class="panel" {% if loop.first %}open{% endif %}><summary class="ph"><h2>{{ label }}</h2><span class="r"><span class="tag">{{ items|length }}</span><span class="tw">{{ icon('chev') }}</span></span></summary>

@@ -44,10 +44,18 @@ def _sim(a: str, b: str) -> float:
     return r
 
 
+_JOIN = re.compile(r"\s*(?:,|&| x | and | feat\.? | ft\.? )\s*", re.I)
+
+
+def _artists(names) -> set[str]:
+    """"Yashraj, Burrah & Dropped Out" and ["Yashraj", "Burrah"] should overlap."""
+    return {clean(p) for n in names for p in _JOIN.split(n or "")} - {""}
+
+
 def score(src: dict, cand: dict) -> float:
     title = _sim(src["title"], cand["title"])
-    sa = {clean(x) for x in src["artists"]} - {""}
-    ca = {clean(x) for x in cand["artists"]} - {""}
+    sa = _artists(src["artists"])
+    ca = _artists(cand["artists"])
     if sa and ca:
         overlap = len(sa & ca) / min(len(sa), len(ca))
         if not overlap:  # names can be joined differently ("A & B" vs ["A","B"])
