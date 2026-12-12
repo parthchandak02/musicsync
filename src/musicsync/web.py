@@ -175,6 +175,8 @@ def status(con):
         "ytm_app": bool(yt_app.get("client_id")),
         "ytm_id_masked": _mask(yt_app.get("client_id")),
         "ytm": yt_auth and yt_auth["kind"],
+        "ytm_check": db.get(con, "ytm_check") if yt_auth else None,
+        "ytm_ok": bool(yt_auth) and (db.get(con, "ytm_check") or {}).get("ok", False),
         "ytm_pending": db.get(con, "ytm_pending"),
     }
 
@@ -353,26 +355,39 @@ def ytm_finish():
             ok = ytm.finish_device_login(con)
         except Exception as e:  # noqa: BLE001
             return back_with(str(e))
-        if ok:
-            try:
-                y = ytm.YTM(con)
-                y.yt.get_library_playlists(limit=1)
-                y.close()
-            except Exception as e:  # noqa: BLE001
-                return back_with(f"Signed in, but YouTube Music refused a test call: {str(e)[:120]}. Try browser headers.")
-    return RedirectResponse("/setup", status_code=303) if ok else back_with("Not approved yet. Enter the code, then try again.")
+        if not ok:
+            return back_with("Not approved yet. Enter the code, then try again.")
+        ytm.check(con)
+    return RedirectResponse("/setup", status_code=303)
+
+
+@app.post("/setup/ytm-check")
+def ytm_check():
+    with db.db() as con:
+        if db.get(con, "ytm_auth"):
+            ytm.check(con)
+    return RedirectResponse("/setup", status_code=303)
 
 
 @app.post("/setup/ytm-headers")
 def ytm_headers(headers: str = Form(...)):
     with db.db() as con:
+        previous = db.get(con, "ytm_auth")
         try:
             ytm.save_browser_headers(con, headers)
-            y = ytm.YTM(con)
-            y.yt.get_library_playlists(limit=1)
         except Exception as e:  # noqa: BLE001
-            db.delete(con, "ytm_auth")
-            return back_with(f"Those headers did not work: {str(e)[:120]}")
+            return back_with(f"Those headers could not be read: {str(e)[:150]}")
+        res = ytm.check(con)
+        if not res["ok"]:
+            if previous:
+                db.put(con, "ytm_auth", previous)
+            else:
+                db.delete(con, "ytm_auth")
+            if previous:
+                ytm.check(con)
+            else:
+                db.delete(con, "ytm_check")
+            return back_with(f"YouTube Music refused those headers: {res['error'][:150]}")
     return RedirectResponse("/setup", status_code=303)
 
 
@@ -383,13 +398,13 @@ def disconnect(service: str = Form(...)):
             for k in ("spotify_token", "spotify_user"):
                 db.delete(con, k)
         elif service == "ytm":
-            for k in ("ytm_auth", "ytm_pending"):
+            for k in ("ytm_auth", "ytm_pending", "ytm_check"):
                 db.delete(con, k)
         elif service == "spotify_app":
             for k in ("spotify_app", "spotify_token", "spotify_user"):
                 db.delete(con, k)
         elif service == "ytm_app":
-            for k in ("ytm_app", "ytm_auth", "ytm_pending"):
+            for k in ("ytm_app", "ytm_auth", "ytm_pending", "ytm_check"):
                 db.delete(con, k)
     return RedirectResponse("/setup", status_code=303)
 

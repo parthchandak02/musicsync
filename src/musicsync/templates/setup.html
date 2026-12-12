@@ -5,7 +5,7 @@
 {% macro ext(href, text) -%}<a class="btn" href="{{ href }}" target="_blank" rel="noopener">{{ icon('ext') }}{{ text }}</a>{%- endmacro %}
 
 <div class="pagehead"><h1>Setup</h1>
-<span class="tag {{ 'ok' if st.spotify and st.ytm else '' }}">{{ (1 if st.spotify else 0) + (1 if st.ytm else 0) }} of 2 connected</span></div>
+<span class="tag {{ 'ok' if st.spotify and st.ytm_ok else '' }}">{{ (1 if st.spotify else 0) + (1 if st.ytm_ok else 0) }} of 2 connected</span></div>
 {% if msg %}<p class="note bad" role="alert">{{ msg }}</p>{% endif %}
 
 <div class="cols">
@@ -26,7 +26,7 @@
 <span class="t">Fill in the form</span>
 <small>App name</small>{{ copy('Music sync') }}
 <small>Redirect URI</small>{{ copy(redirect) }}
-<small>Which API: tick <b>Web API</b></small>
+<small>If it asks which API you will use, tick <b>Web API</b>.</small>
 </div></li>
 
 <li class="{{ 'done' if st.spotify_app }}"><div class="body">
@@ -65,52 +65,66 @@
 <!-- ============================== YouTube Music ============================== -->
 <section class="panel">
 <div class="ph"><h2><span class="svc yt"></span>YouTube Music</h2>
-{% if st.ytm %}<span class="tag ok">{{ icon('check') }}Connected</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
-{% if st.ytm %}<div class="pb"><p>Signed in with {{ 'Google' if st.ytm == 'oauth' else 'browser headers' }}.</p></div>
-<details class="pb"><summary class="btn small">{{ icon('list') }}Setup steps and keys</summary>{% endif %}
+{% if st.ytm_ok %}<span class="tag ok">{{ icon('check') }}Connected</span>{% elif st.ytm %}<span class="tag bad">Needs attention</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
+{% if st.ytm_ok %}
+<div class="pb"><p>Signed in with {{ 'Google' if st.ytm == 'oauth' else 'browser headers' }}.</p>
+<div class="actions"><form method="post" action="/setup/ytm-check"><button class="btn small">{{ icon('sync') }}Test again</button></form>
+<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="ytm"><button class="btn danger">{{ icon('unlink') }}Disconnect YouTube Music</button></form></div></div>
+{% else %}
+{% if st.ytm %}
+<div class="pb"><p class="note bad">YouTube Music refused a test call{% if st.ytm_check and st.ytm_check.error %}: {{ st.ytm_check.error }}{% else %} (not tested yet){% endif %}</p>
+{% if st.ytm == 'oauth' %}<small>YouTube Music often refuses Google sign-in. Connect with browser headers below instead.</small>{% endif %}
+<div class="actions"><form method="post" action="/setup/ytm-check"><button class="btn">{{ icon('sync') }}Test again</button></form>
+<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="ytm"><button class="btn danger">{{ icon('unlink') }}Disconnect</button></form></div></div>
+{% endif %}
+<div class="pb"><h2>Browser headers <span class="tag ok">Recommended</span></h2><small>On a computer, in Chrome, Edge or Firefox.</small></div>
 <ol class="steps">
-<li class="{{ 'done' if st.ytm_app or st.ytm }}"><div class="body">
+<li><div class="body"><span class="t">Open YouTube Music, signed in</span>
+<small>A private window works well: sign in, copy, then close the window without signing out. The headers keep working while that sign-in lasts (usually months).</small>
+<div class="actions">{{ ext('https://music.youtube.com', 'Open music.youtube.com') }}</div></div></li>
+<li><div class="body"><span class="t">Open the Network panel</span>
+<small>Press F12 (Mac: ⌥⌘I), pick Network, type this in the filter, then click Library on the page:</small>{{ copy('browse') }}</div></li>
+<li><div class="body"><span class="t">Copy the request headers</span>
+<small>Click a <b>POST</b> request named <code>browse</code>. Chrome / Edge: right-click it › Copy › Copy request headers. Firefox: Headers tab › Request Headers › Raw on › select all, copy.</small></div></li>
+<li><div class="body"><span class="t">Paste them here</span>
+<form method="post" action="/setup/ytm-headers" class="form">
+<label>Request headers<textarea name="headers" rows="6" required autocomplete="off" spellcheck="false" placeholder="accept: */*&#10;authorization: SAPISIDHASH …&#10;cookie: …&#10;x-goog-authuser: 0"></textarea></label>
+<button class="btn main">{{ icon('link') }}Connect and test</button></form>
+<small>Checked with a real library call before saving. They work like your signed-in browser and stay only on this server.</small></div></li>
+</ol>
+
+<details class="pb"><summary class="btn small">{{ icon('key') }}Other way: Google sign-in</summary>
+<small>Cleaner when it works, but YouTube Music currently refuses it for many accounts (“Request contains an invalid argument”).</small>
+<ol class="steps">
+<li class="{{ 'done' if st.ytm_app }}"><div class="body">
 <span class="t">Turn on YouTube Data API v3</span>
 <small>Pick or create a Google Cloud project first.</small>
 <div class="actions">{{ ext('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'Open API page') }}</div>
 </div></li>
-
-<li class="{{ 'done' if st.ytm_app or st.ytm }}"><div class="body">
+<li class="{{ 'done' if st.ytm_app }}"><div class="body">
 <span class="t">Set up the consent screen</span>
 <small>Audience: External. Then <b>Publish app</b>, or the sign-in stops after 7 days.</small>
 <div class="actions">{{ ext('https://console.cloud.google.com/auth/overview', 'Consent screen') }}{{ ext('https://console.cloud.google.com/auth/audience', 'Publish') }}</div>
 </div></li>
-
-<li class="{{ 'done' if st.ytm_app or st.ytm }}"><div class="body">
+<li class="{{ 'done' if st.ytm_app }}"><div class="body">
 <span class="t">Create an OAuth client</span>
 <small>Application type</small>{{ copy('TVs and Limited Input devices') }}
 <small>Name</small>{{ copy('Music sync') }}
 <div class="actions">{{ ext('https://console.cloud.google.com/auth/clients/create', 'Create client') }}</div>
 </div></li>
-
-<li class="{{ 'done' if st.ytm_app or st.ytm }}"><div class="body">
+<li class="{{ 'done' if st.ytm_app }}"><div class="body">
 <span class="t">Paste the client ID and secret</span>
 {% if st.ytm_app %}
 <div class="saved"><span class="tag ok">{{ icon('check') }}Saved</span><code>{{ st.ytm_id_masked }}</code><small>secret hidden</small></div>
-<details><summary class="btn small">{{ icon('pencil') }}Replace</summary>
-<form method="post" action="/setup/ytm-app" class="form">
-<label>Client ID<input name="client_id" required autocomplete="off" spellcheck="false"></label>
-<label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
-<button class="btn main">{{ icon('key') }}Save and get code</button></form></details>
-{% else %}
-<form method="post" action="/setup/ytm-app" class="form">
-<label>Client ID<input name="client_id" required autocomplete="off" spellcheck="false"></label>
-<label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
-<button class="btn main">{{ icon('key') }}Save and get code</button></form>
 {% endif %}
+<form method="post" action="/setup/ytm-app" class="form">
+<label>Client ID<input name="client_id" required autocomplete="off" spellcheck="false"></label>
+<label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
+<button class="btn">{{ icon('key') }}{{ 'Replace and get code' if st.ytm_app else 'Save and get code' }}</button></form>
 </div></li>
-
-<li class="{{ 'done' if st.ytm }}"><div class="body">
+<li class="{{ 'done' if st.ytm == 'oauth' and st.ytm_ok }}"><div class="body">
 <span class="t">Approve on Google</span>
-{% if st.ytm %}
-<small>Connected with {{ 'Google sign-in' if st.ytm == 'oauth' else 'browser headers' }}.</small>
-<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="ytm"><button class="btn danger">{{ icon('unlink') }}Disconnect YouTube Music</button></form>
-{% elif st.ytm_pending %}
+{% if st.ytm_pending %}
 <small>Open the page, sign in with your YouTube Music account, enter this code:</small>
 <p class="code">{{ st.ytm_pending.user_code }}</p>
 {{ copy(st.ytm_pending.user_code, 'Copy code') }}
@@ -118,21 +132,9 @@
 <form method="post" action="/setup/ytm-finish"><button class="btn main">{{ icon('check') }}I approved it</button></form>
 <form method="post" action="/setup/ytm-start"><button class="btn small">{{ icon('sync') }}New code</button></form></div>
 {% elif st.ytm_app %}
-<form method="post" action="/setup/ytm-start"><button class="btn main">{{ icon('key') }}Get sign-in code</button></form>
+<form method="post" action="/setup/ytm-start"><button class="btn">{{ icon('key') }}Get sign-in code</button></form>
 {% else %}<small>After step 4.</small>{% endif %}
 </div></li>
-</ol>
-{% if st.ytm %}</details>{% endif %}
-{% if not st.ytm %}
-<details class="pb"><summary class="btn small">{{ icon('list') }}Other way: browser headers</summary>
-<ol class="steps">
-<li><div class="body"><span class="t">On a computer, open music.youtube.com signed in</span></div></li>
-<li><div class="body"><span class="t">DevTools › Network, click a request named <code>browse</code></span><small>Filter</small>{{ copy('browse') }}</div></li>
-<li><div class="body"><span class="t">Copy its request headers and paste them here</span>
-<form method="post" action="/setup/ytm-headers" class="form">
-<label>Request headers<textarea name="headers" rows="6" required autocomplete="off" spellcheck="false"></textarea></label>
-<button class="btn">{{ icon('link') }}Connect with headers</button></form>
-<small>Works like your signed-in browser, so it can do more than Google sign-in. Disconnect to forget it.</small></div></li>
 </ol></details>
 {% endif %}
 </section>

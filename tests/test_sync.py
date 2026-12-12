@@ -120,3 +120,33 @@ def test_password_sign_in(tmp_path, monkeypatch):
     c.post("/setup/spotify-app", data={"client_id": "abcdefghijklmnopqrstuvwxyz", "client_secret": "TOPSECRET123"}, follow_redirects=False)
     html = c.get("/setup").text
     assert "TOPSECRET123" not in html and "abcdefghijklmnopqrstuvwxyz" not in html
+
+
+def test_ytm_connected_only_after_a_working_call(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSICSYNC_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MUSICSYNC_AUTH", "proxy")
+    monkeypatch.setenv("MUSICSYNC_SCHEDULER", "0")
+    from musicsync import config, db, jobs, web, ytm
+    for m in (db, config, jobs, ytm, web):
+        importlib.reload(m)
+    from fastapi.testclient import TestClient
+    c = TestClient(web.app, base_url="http://127.0.0.1:8821")
+    with db.db() as con:
+        db.put(con, "ytm_auth", {"kind": "oauth", "token": {}})
+        db.put(con, "ytm_check", {"ok": False, "error": "Server returned HTTP 400: Bad Request.", "at": 0})
+    html = c.get("/setup").text
+    assert "Needs attention" in html and "HTTP 400" in html and "0 of 2 connected" in html
+
+    # headers YouTube refuses are not kept, and the old sign-in stays
+    monkeypatch.setattr(web.ytm, "save_browser_headers", lambda con, h: db.put(con, "ytm_auth", {"kind": "browser", "headers": {}}))
+    monkeypatch.setattr(web.ytm, "check", lambda con: (db.put(con, "ytm_check", r := {"ok": False, "error": "nope", "at": 0}), r)[1])
+    r = c.post("/setup/ytm-headers", data={"headers": "cookie: x"}, follow_redirects=False)
+    assert "refused" in r.headers["location"]
+    with db.db() as con:
+        assert db.get(con, "ytm_auth")["kind"] == "oauth"
+
+    # working headers: Connected
+    monkeypatch.setattr(web.ytm, "check", lambda con: (db.put(con, "ytm_check", r := {"ok": True, "error": None, "at": 0}), r)[1])
+    c.post("/setup/ytm-headers", data={"headers": "cookie: x"})
+    html = c.get("/setup").text
+    assert "Needs attention" not in html and "browser headers" in html

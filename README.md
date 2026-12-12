@@ -62,20 +62,28 @@ sudo systemctl enable --now musicsync
 
 **Spotify** (about 3 minutes)
 1. developer.spotify.com/dashboard › Create app. Name it anything, paste the **Redirect URI** the
-   Setup page shows, tick **Web API**.
+   Setup page shows, and tick **Web API** if it asks which API.
 2. Settings › Basic Information: paste the Client ID and secret into Setup. Sign in.
 3. Syncing someone else's account: add their email under User Management (up to 5 people).
 
-**YouTube Music** (about 5 minutes)
-1. In Google Cloud, pick or create a project and turn on **YouTube Data API v3**.
-2. Consent screen: audience External, then **Publish app**. While it stays in Testing, Google
-   ends the sign-in after 7 days.
-3. Create an OAuth client of type **TVs and Limited Input devices**. A Desktop or Web client will
-   not work: Google only allows the TV type for this kind of sign-in.
-4. Paste its client ID and secret into Setup, open Google's page, enter the code shown.
+**YouTube Music** (about 3 minutes, on a computer)
 
-If Google sign-in gives trouble, Setup also takes request headers copied from music.youtube.com.
-That works like your signed-in browser, so prefer Google sign-in.
+Recommended: browser headers. YouTube Music currently refuses Google sign-in (OAuth) tokens for
+many accounts with "HTTP 400 Request contains an invalid argument"
+([ytmusicapi#813](https://github.com/sigma67/ytmusicapi/issues/813)); its maintainer recommends
+browser headers.
+1. Open music.youtube.com signed in (a private window works; close it afterwards without signing out).
+2. DevTools (F12) › Network, filter `browse`, click Library on the page.
+3. Click a POST `browse` request. Chrome / Edge: right-click › Copy › Copy request headers.
+   Firefox: Headers › Request Headers › Raw, select all, copy.
+4. Paste into Setup. musicsync makes a real library call before saving and only shows
+   Connected when it works. The headers work like your signed-in browser and last as long as
+   that sign-in does (usually months).
+
+Other way, Google sign-in: turn on YouTube Data API v3 in a Google Cloud project, publish its
+consent screen (otherwise sign-in ends after 7 days), create an OAuth client of type **TVs and
+Limited Input devices** (Desktop or Web clients are refused), paste its ID and secret into Setup
+and enter the code on Google's page. If Setup then says "Needs attention", use headers.
 
 Then on Home: **Preview sync**, check the list, **Sync now**. From then on it runs daily.
 

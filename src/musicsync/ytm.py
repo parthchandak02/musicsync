@@ -1,9 +1,13 @@
 """YouTube Music through ytmusicapi. Two ways in:
 
-* OAuth (recommended): our own Google Cloud "TVs and Limited Input devices" client, device-code
-  sign-in, refresh token stored here. Scoped to YouTube and revocable from the Google account page.
-* Browser headers (fallback): request headers copied from music.youtube.com. Works like the
-  signed-in browser, so it is broader; it is never logged.
+* Browser headers (recommended): request headers copied from music.youtube.com. Works like the
+  signed-in browser; never logged. This is what ytmusicapi's maintainer recommends.
+* Google sign-in (OAuth, device code with your own "TVs and Limited Input devices" client): scoped to
+  YouTube and revocable, but YouTube Music currently refuses OAuth tokens for many accounts
+  ("HTTP 400 Request contains an invalid argument", sigma67/ytmusicapi#813), so it is the second choice.
+
+After connecting, a real library call is made; the result is stored as "ytm_check" and the
+Setup page only says Connected when it worked.
 """
 from __future__ import annotations
 
@@ -49,8 +53,22 @@ def finish_device_login(con) -> bool:
 
 
 def save_browser_headers(con, headers_raw: str) -> None:
-    cfg = setup(filepath=None, headers_raw=headers_raw)
+    cfg = setup(filepath=None, headers_raw=headers_raw.replace("\r\n", "\n").replace("\r", "\n").strip())
     db.put(con, "ytm_auth", {"kind": "browser", "headers": json.loads(cfg)})
+
+
+def check(con) -> dict:
+    """One read-only library call. Stores and returns {"ok", "error", "at"}."""
+    try:
+        y = YTM(con)
+        y.yt.get_library_playlists(limit=1)
+        y.close()
+        res = {"ok": True, "error": None, "at": time.time()}
+    except Exception as e:  # noqa: BLE001 - shown on Setup
+        msg = " ".join(str(e).split())[:200]
+        res = {"ok": False, "error": msg, "at": time.time()}
+    db.put(con, "ytm_check", res)
+    return res
 
 
 def client(con) -> YTMusic:

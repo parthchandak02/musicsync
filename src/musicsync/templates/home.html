@@ -1,10 +1,10 @@
 {% extends "base.html" %}{% block main %}
-{% if not st.spotify or not st.ytm %}
+{% if not st.spotify or not st.ytm_ok %}
 <div class="pagehead"><h1>Connect your apps</h1></div>
 <section class="panel">
 <ul class="rows links">
 <li><a href="/setup"><span class="svc sp"></span><span class="grow"><b>Spotify</b><small>{{ st.spotify.name if st.spotify else 'Not connected' }}</small></span>{% if st.spotify %}<span class="tag ok">Connected</span>{% endif %}<span class="chev">{{ icon('chev') }}</span></a></li>
-<li><a href="/setup"><span class="svc yt"></span><span class="grow"><b>YouTube Music</b><small>{{ 'Connected' if st.ytm else 'Not connected' }}</small></span>{% if st.ytm %}<span class="tag ok">Connected</span>{% endif %}<span class="chev">{{ icon('chev') }}</span></a></li>
+<li><a href="/setup"><span class="svc yt"></span><span class="grow"><b>YouTube Music</b><small>{{ 'Connected' if st.ytm_ok else 'Needs attention' if st.ytm else 'Not connected' }}</small></span>{% if st.ytm_ok %}<span class="tag ok">Connected</span>{% elif st.ytm %}<span class="tag bad">Needs attention</span>{% endif %}<span class="chev">{{ icon('chev') }}</span></a></li>
 </ul>
 <div class="pb"><a class="btn main" href="/setup">{{ icon('link') }}Start setup</a></div>
 </section>
