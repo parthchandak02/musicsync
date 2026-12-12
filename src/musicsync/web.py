@@ -234,21 +234,83 @@ def review_decide(from_service: str = Form(...), source_id: str = Form(...), cho
     return RedirectResponse("/review", status_code=303)
 
 
+def _playlist_rows(con):
+    """The pairing plan from the last sync or preview (no API calls). Before any, pair by name
+    from what is known; settings switched since then are applied on top."""
+    plan = db.get(con, "playlist_plan")
+    if plan:
+        rows = [dict(r) for r in plan["rows"]]
+    else:
+        rows = []
+        known = {s: {r["service_id"]: dict(r) for r in con.execute("SELECT * FROM playlists WHERE service=? AND owned=1", (s,))}
+                 for s in ("spotify", "ytm")}
+
+        def count(service, pid):
+            if (known[service].get(pid) or {}).get("track_count") is not None:
+                return known[service][pid]["track_count"]
+            r = con.execute("SELECT items FROM playlist_snapshots WHERE service=? AND playlist_id=? ORDER BY taken DESC LIMIT 1",
+                            (service, pid)).fetchone()
+            return len(json.loads(r["items"])) if r else None
+
+        # after a real sync, a YouTube playlist still unpaired had no songs found on Spotify
+        synced = con.execute("SELECT 1 FROM sync_runs WHERE kind='sync' AND dry_run=0 AND status='ok'").fetchone()
+        used_sp, used_yt = set(), set()
+        for l in con.execute("SELECT * FROM playlist_links"):
+            used_sp.add(l["spotify_id"]); used_yt.add(l["ytm_id"])
+            rows.append({"key": f"sp:{l['spotify_id']}", "name": l["name"], "sp_id": l["spotify_id"], "yt_id": l["ytm_id"],
+                         "sp_count": count("spotify", l["spotify_id"]), "yt_count": count("ytm", l["ytm_id"]),
+                         "status": "paired" if l["enabled"] else "off", "pending_yt": 0})
+        yt_by = {" ".join(p["name"].lower().split()): pid for pid, p in known["ytm"].items() if pid not in used_yt}
+        for sid, p in known["spotify"].items():
+            if sid in used_sp:
+                continue
+            yid = None if synced else yt_by.get(" ".join(p["name"].lower().split()))
+            used_yt.add(yid)
+            rows.append({"key": f"sp:{sid}", "name": p["name"], "sp_id": sid, "yt_id": yid, "sp_count": p["track_count"],
+                         "yt_count": count("ytm", yid) if yid else None, "status": "paired" if yid else "create_yt", "pending_yt": 0})
+        for yid, p in known["ytm"].items():
+            if yid not in used_yt:
+                rows.append({"key": f"yt:{yid}", "name": p["name"], "sp_id": None, "yt_id": yid, "sp_count": None,
+                             "yt_count": p["track_count"], "status": "skipped" if synced else "create_sp", "pending_yt": 0})
+    prefs = db.get(con, "playlist_prefs") or {}
+    links = {r["spotify_id"]: r["enabled"] for r in con.execute("SELECT spotify_id, enabled FROM playlist_links")}
+    for r in rows:
+        if r.get("sp_id") in links:
+            r["on"] = bool(links[r["sp_id"]])
+        elif r["key"] in prefs:
+            r["on"] = prefs[r["key"]]
+        else:
+            r["on"] = r["status"] not in ("skipped", "off")
+    rows.sort(key=lambda r: (not r["on"], r["name"].lower()))
+    return rows, plan
+
+
 @app.get("/playlists", response_class=HTMLResponse)
-def playlists_page():
+def playlists_page(f: str = "all"):
+    if f not in ("all", "on", "skipped"):
+        f = "all"
     with db.db() as con:
-        links = [dict(r) for r in con.execute("""
-            SELECT l.*, s.track_count sp_count, y.track_count yt_count FROM playlist_links l
-            LEFT JOIN playlists s ON s.service='spotify' AND s.service_id=l.spotify_id
-            LEFT JOIN playlists y ON y.service='ytm' AND y.service_id=l.ytm_id ORDER BY lower(l.name)""")]
-    return page("playlists.html", links=links, nav="playlists")
+        rows, plan = _playlist_rows(con)
+        st = status(con)
+        run = con.execute("SELECT * FROM sync_runs WHERE id=?", (plan["run_id"],)).fetchone() if plan else None
+    counts = {"all": len(rows), "on": sum(r["on"] for r in rows), "skipped": sum(not r["on"] for r in rows)}
+    shown = [r for r in rows if f == "all" or (f == "on") == r["on"]]
+    return page("playlists.html", rows=shown, counts=counts, f=f, plan=plan, plan_run=dict(run) if run else None,
+                st=st, is_running=running(), nav="playlists")
 
 
 @app.post("/playlists/toggle")
-def playlist_toggle(spotify_id: str = Form(...)):
+def playlist_toggle(key: str = Form(...), on: str = Form(...), f: str = Form("all")):
+    want = on == "1"
     with db.db() as con:
-        con.execute("UPDATE playlist_links SET enabled = 1 - enabled WHERE spotify_id=?", (spotify_id,))
-    return RedirectResponse("/playlists", status_code=303)
+        side, _, pid = key.partition(":")
+        col = "spotify_id" if side == "sp" else "ytm_id"
+        cur = con.execute(f"UPDATE playlist_links SET enabled=? WHERE {col}=?", (int(want), pid))
+        if not cur.rowcount:
+            prefs = db.get(con, "playlist_prefs") or {}
+            prefs[key] = want
+            db.put(con, "playlist_prefs", prefs)
+    return RedirectResponse(f"/playlists?f={quote(f)}", status_code=303)
 
 
 @app.get("/stats", response_class=HTMLResponse)

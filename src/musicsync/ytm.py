@@ -44,6 +44,10 @@ class QuotaOut(YTMError):
     """The daily YouTube quota (our safety margin) is used up."""
 
 
+class SearchSkipped(QuotaOut):
+    """This pass does not spend searches (a preview, or the writes-first pass)."""
+
+
 # --- quota ------------------------------------------------------------------------------------
 def _quota_day() -> str:
     return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
@@ -344,7 +348,9 @@ class YTM:
         meta = next((p for p in self.playlists() if p["playlistId"] == playlist_id), {"owned": True})
         return meta, self.items(playlist_id)
 
-    def load_library(self):
+    def load_library(self, fresh=False):
+        if fresh:
+            self._items, self._lists, self._index = {}, None, None
         self.liked()
         for p in self.playlists():
             self.items(p["playlistId"])
@@ -376,7 +382,7 @@ class YTM:
             except Exception:  # noqa: BLE001 - fall back to the official search
                 self._hdr = None
         if not self.allow_search:
-            raise QuotaOut("preview does not spend YouTube searches")
+            raise SearchSkipped("no YouTube searches in this pass")
         j = self.api.call("GET", "search", SEARCH, {"part": "id", "q": q, "type": "video", "videoCategoryId": "10",
                                                     "maxResults": limit})
         ids = [i["id"]["videoId"] for i in j.get("items", []) if i.get("id", {}).get("videoId")]

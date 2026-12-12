@@ -1,11 +1,36 @@
 {% extends "base.html" %}{% block main %}
-<div class="pagehead"><h1>Playlists</h1>{% if links %}<span class="tag">{{ links|length|n('pair') }}</span>{% endif %}</div>
+{% set labels = {'paired': ('Paired', 'ok'), 'create_sp': ('New on Spotify', ''), 'create_yt': ('New on YouTube', ''),
+                 'skipped': ('No songs on Spotify', 'warn'), 'off': ('Off', '')} %}
+<div class="pagehead"><h1>Playlists</h1>
+<nav class="seg" aria-label="Show">
+<a href="?f=all" {% if f=='all' %}aria-current="page"{% endif %}>All {{ counts.all }}</a>
+<a href="?f=on" {% if f=='on' %}aria-current="page"{% endif %}>Syncing {{ counts.on }}</a>
+<a href="?f=skipped" {% if f=='skipped' %}aria-current="page"{% endif %}>Off {{ counts.skipped }}</a></nav></div>
+
+{% if is_running %}<p class="working"><span class="dot"></span>Syncing now. Reload to see progress.</p>
+{% elif plan %}<p class="note">{% if plan.dry %}Plan from the preview, {{ plan.at|when }}. Nothing changes until you sync.{% else %}After the sync of {{ plan.at|when }}.{% endif %}</p>{% endif %}
+
+{% if not counts.all %}
+<section class="panel"><p class="empty">{% if st.spotify and st.ytm_ok %}Run a preview to see how your playlists pair up.{% else %}Connect Spotify and YouTube Music first.{% endif %}</p>
+{% if st.spotify and st.ytm_ok and not is_running %}<form method="post" action="/sync" class="pb"><button class="btn main" name="dry" value="1">{{ icon('eye') }}Preview</button></form>{% endif %}</section>
+{% else %}
 <section class="panel">
-{% if not links %}<p class="empty">Playlists you own are paired by name on the first real sync. Missing copies are made private.</p>{% endif %}
 <ul class="rows">
-{% for l in links %}
-<li><span class="grow"><b>{{ l.name }}</b><small><span class="svc sp"></span> {{ l.sp_count if l.sp_count is not none else '–' }} · <span class="svc yt"></span> {{ l.yt_count if l.yt_count is not none else '–' }} songs</small></span>
-<form method="post" action="/playlists/toggle"><input type="hidden" name="spotify_id" value="{{ l.spotify_id }}">
-<button class="toggle" aria-pressed="{{ 'true' if l.enabled else 'false' }}" aria-label="Sync {{ l.name }}"><span class="switch" aria-hidden="true"><span></span></span></button></form></li>
+{% for r in rows %}{% set lab = ('No YouTube matches yet', 'warn') if r.status == 'skipped' and r.sp_id else labels.get(r.status, (r.status, '')) %}
+<li><span class="grow"><b>{{ r.name }}</b>
+<small><span class="svc sp"></span>{% if r.sp_id %}{{ r.sp_count if r.sp_count is not none else '–' }}{% elif r.status == 'create_sp' %}new{% else %}–{% endif %}
+&nbsp;·&nbsp;<span class="svc yt"></span>{% if r.yt_id %}{{ r.yt_count if r.yt_count is not none else '–' }}{% elif r.status == 'create_yt' %}new{% else %}–{% endif %}
+{% if r.added_sp or r.added_yt %} · added {{ r.added_sp or 0 }} → Spotify, {{ r.added_yt or 0 }} → YouTube{% endif %}
+{% if r.to_sp %} · +{{ r.to_sp }} → Spotify{% endif %}{% if r.to_yt %} · +{{ r.to_yt }} → YouTube{% endif %}
+{% if r.pending_yt %} · {{ r.pending_yt }} wait for tomorrow{% endif %}</small></span>
+{% if r.on and r.status in ('skipped', 'off') %}<span class="tag ok">On next sync</span>{% elif r.on or r.status != 'off' %}<span class="tag {{ lab[1] }}">{{ lab[0] }}</span>{% endif %}
+<form method="post" action="/playlists/toggle"><input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="on" value="{{ '0' if r.on else '1' }}"><input type="hidden" name="f" value="{{ f }}">
+<button class="toggle" aria-pressed="{{ 'true' if r.on else 'false' }}" aria-label="Sync {{ r.name }}"><span class="switch" aria-hidden="true"><span></span></span></button></form></li>
+{% else %}<li class="muted">None here.</li>
 {% endfor %}</ul></section>
+{% if st.spotify and st.ytm_ok and not is_running %}
+<form method="post" action="/sync" class="actions"><button class="btn main" name="dry" value="0">{{ icon('sync') }}Sync now</button><button class="btn" name="dry" value="1">{{ icon('eye') }}Preview</button></form>
+<small class="muted">Sync now does likes and every switched-on playlist, both ways. Songs are only added; songs you remove stay removed. New copies are private.</small>
+{% endif %}
+{% endif %}
 {% endblock %}

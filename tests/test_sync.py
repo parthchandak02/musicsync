@@ -29,7 +29,7 @@ class FakeSp:
     def save_tracks(self, ids): self.saved += ids; self.liked += [t for t in self.catalog if t["id"] in ids]
     def add_to_playlist(self, pid, ids): self.added.setdefault(pid, []).extend(ids)
     def create_playlist(self, name, desc=""):
-        self.created.append(name); return {"id": "sp-new"}
+        self.created.append(name); return {"id": "sp-new" if len(self.created) == 1 else f"sp-new{len(self.created)}"}
 
 
 class FakeYt:
@@ -216,3 +216,56 @@ def test_spotify_search_pause_waits_without_failing(env):
         assert run.counts.get("likes_later") == 1 and "Spotify paused" in run.notes[0]
         assert yt.likes == ["v1"]   # the other direction still works
         assert con.execute("SELECT COUNT(*) FROM track_matches WHERE from_service='ytm'").fetchone()[0] == 0
+
+
+def test_skipped_searches_do_not_block_youtube_writes(env):
+    db, _, sync = env
+    from musicsync.ytm import SearchSkipped
+    sp, yt = setup_world()
+    def skip(q, limit=10):
+        raise SearchSkipped("pass 1")
+    yt.search_songs = skip
+    with db.db() as con:
+        db.put(con, "spotify_user", {"id": "me"})
+        # Yellow's match is already known (from an earlier run)
+        con.execute("INSERT INTO track_matches (spotify_id, ytm_id, confidence, method, status, from_service, source_id, updated) "
+                    "VALUES ('s1','v1',1,'search','ok','spotify','s1',0)")
+        run = sync.Run(con, dry_run=False)
+        sync.sync_likes(run, sp, yt)
+        assert yt.likes == ["v1"] and not run.quota_out and "s1" not in run.to_search
+
+
+def test_playlist_switches(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSICSYNC_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MUSICSYNC_AUTH", "proxy")
+    monkeypatch.setenv("MUSICSYNC_SCHEDULER", "0")
+    from musicsync import config, db, jobs, web, ytm
+    for m in (db, config, jobs, ytm, web):
+        importlib.reload(m)
+    from fastapi.testclient import TestClient
+    c = TestClient(web.app, base_url="http://127.0.0.1:8821")
+    with db.db() as con:
+        db.put(con, "playlist_plan", {"at": 0, "dry": True, "run_id": 1, "rows": [
+            {"key": "sp:a", "name": "Road trip", "sp_id": "a", "yt_id": None, "sp_count": 3, "yt_count": None, "status": "create_yt", "to_yt": 3, "to_sp": 0, "pending_yt": 0},
+            {"key": "yt:b", "name": "Books", "sp_id": None, "yt_id": "b", "sp_count": None, "yt_count": 1, "status": "skipped", "to_yt": 0, "to_sp": 0, "pending_yt": 0}]})
+    html = c.get("/playlists").text
+    assert "Road trip" in html and "Books" in html and "Syncing 1" in html and "Off 1" in html
+    c.post("/playlists/toggle", data={"key": "yt:b", "on": "1"})
+    c.post("/playlists/toggle", data={"key": "sp:a", "on": "0"})
+    with db.db() as con:
+        assert db.get(con, "playlist_prefs") == {"yt:b": True, "sp:a": False}
+    assert "On next sync" in c.get("/playlists").text
+
+
+def test_sync_respects_playlist_switches(env):
+    db, _, sync = env
+    sp, yt = setup_world()
+    yt.lists["y2"] = {"name": "Books", "items": []}          # no music: skipped unless switched on
+    with db.db() as con:
+        db.put(con, "spotify_user", {"id": "me"})
+        db.put(con, "playlist_prefs", {"sp:p1": False, "yt:y2": True})
+        run = sync.Run(con, dry_run=False)
+        sync.sync_likes(run, sp, yt); sync.sync_playlists(run, sp, yt)
+        assert "Road trip" not in yt.created and sp.created == ["Gym", "Books"]
+        rows = {r["name"]: r for r in db.get(con, "playlist_plan")["rows"]}
+        assert rows["Road trip"]["status"] == "off" and rows["Books"]["status"] == "paired"
