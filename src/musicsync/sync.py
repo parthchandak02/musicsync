@@ -38,7 +38,7 @@ class Run:
         self.quota_out = False   # YouTube's daily limit reached: YouTube changes wait for tomorrow
         self.free_writes = False  # YouTube writes go through the home relay (no daily limit)
         self.second = False       # the second pass (new songs looked up)
-        self._p = {"phase": None, "since": 0.0, "at": 0.0, "done0": 0}
+        self._p = {"phase": None, "since": 0.0, "at": 0.0, "done0": 0, "mark": (0.0, 0)}
 
     def progress(self, phase: str, done: int = 0, total: int = 0, detail: str = ""):
         """What the run is doing now, for the live line on Home (written at most every 2 seconds)."""
@@ -46,9 +46,12 @@ class Run:
         if self.second:
             phase = "New songs: " + phase[0].lower() + phase[1:]
         if phase != p["phase"]:
-            p.update(phase=phase, since=t, done0=done)
+            p.update(phase=phase, since=t, done0=done, mark=(t, done))
         elif t - p["at"] < 2 and done < total:
             return
+        if t - p["mark"][0] >= 30:   # time left from the last 30-60 seconds, not from the phase start
+            p["since"], p["done0"] = p["mark"]
+            p["mark"] = (t, done)
         p["at"] = t
         db.put(self.con, "sync_progress", {"run_id": self.id, "dry": self.dry, "relay": self.free_writes,
                                            "phase": phase, "detail": detail, "done": done, "total": total,

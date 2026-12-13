@@ -97,3 +97,19 @@ def test_setup_explains_how_it_works(app, monkeypatch):
     relay_on(m, monkeypatch)
     page = text(c.get("/setup").text)
     assert 'How sync works' in page and "through your Mac" in page and "Backup route" in page
+
+
+def test_time_left_follows_the_recent_pace(app, monkeypatch):
+    """Fast cached songs first, then slow lookups: the time left uses the last 30-60 seconds."""
+    c, m = app
+    clock = [1000.0]
+    monkeypatch.setattr(m.sync.time, "time", lambda: clock[0])
+    with m.db.db() as con:
+        run = m.sync.Run(con, dry_run=True)
+        run.progress("Matching liked songs", 0, 2000)
+        clock[0] += 10; run.progress("Matching liked songs", 1000, 2000)   # 100 a second
+        clock[0] += 30; run.progress("Matching liked songs", 1030, 2000)   # then 1 a second
+        clock[0] += 30; run.progress("Matching liked songs", 1060, 2000)
+        p = m.db.get(con, "sync_progress")
+    rate = (p["done"] - p["done0"]) / (p["at"] - p["since"])
+    assert rate < 2
