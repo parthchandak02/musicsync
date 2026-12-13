@@ -7,7 +7,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from . import config, db, sync
+from . import config, db, relay, sync
 
 log = logging.getLogger("musicsync")
 LOCK = db.DATA_DIR / "sync.lock"
@@ -93,8 +93,14 @@ def next_sync_at(now: datetime) -> datetime:
 def _loop():
     next_sync = next_sync_at(datetime.now(config.TZ))
     next_plays = time.time() + 60
+    next_keep = time.time() + 20
     while True:
         try:
+            if time.time() >= next_keep:
+                next_keep = time.time() + relay.KEEPALIVE_EVERY
+                if relay.configured():
+                    with db.db() as con:
+                        relay.keepalive(con)
             if time.time() >= next_plays:
                 next_plays = time.time() + 30 * 60
                 log.info("plays: %s", scheduled_plays())

@@ -1,0 +1,6 @@
+{% if st.relay %}{% set r = st.relay %}
+<ul class="rows relay">
+<li><span class="grow"><b>Home relay</b><small>{% if r.online %}Online{% if r.last_request %} · last request {{ r.last_request|ago }}{% endif %}{% elif r.at %}{{ r.error or 'Offline' }}{% else %}Not checked yet{% endif %}</small></span>
+<span class="tag {{ 'ok' if r.online else ('bad' if r.at else '') }}">{{ 'Online' if r.online else ('Offline' if r.at else '…') }}</span></li>
+{% if st.headers %}<li><span class="grow"><b>Sign-in kept fresh</b><small>{% if r.keepalive_error %}{{ r.keepalive_error }}{% elif r.keepalive_at %}Refreshed {{ r.keepalive_at|ago }}{% else %}Every 10 minutes{% endif %}</small></span></li>{% endif %}
+</ul>{% endif %}

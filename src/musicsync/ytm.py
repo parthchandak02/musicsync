@@ -40,6 +40,14 @@ class YTMError(RuntimeError):
     pass
 
 
+class PartialAdd(Exception):
+    """add_many stopped after this many songs went in."""
+
+    def __init__(self, done: int):
+        super().__init__(f"{done} added")
+        self.done = done
+
+
 class QuotaOut(YTMError):
     """The daily YouTube quota (our safety margin) is used up."""
 
@@ -267,11 +275,32 @@ def save_browser_headers(con, headers_raw: str) -> None:
 
 
 def headers_client(con):
+    """ytmusicapi signed in with the browser headers; through the home relay when one is set."""
     h = db.get(con, "ytm_headers")
     if not h:
         return None
     from ytmusicapi import YTMusic
+
+    from . import relay
+    if relay.configured():
+        return YTMusic(auth=h, requests_session=relay.session(con, signed_in=True))
     return YTMusic(auth=h)
+
+
+def headers_ok(con) -> bool:
+    chk = db.get(con, "ytm_headers_check") or {}
+    return bool(db.get(con, "ytm_headers")) and bool(chk.get("ok")) and not chk.get("expired")
+
+
+def search_client(con):
+    """Free YouTube Music search: signed in if possible, else signed out through the relay."""
+    from . import relay
+    if headers_ok(con):
+        return headers_client(con)
+    if relay.configured():
+        from ytmusicapi import YTMusic
+        return YTMusic(requests_session=relay.session())
+    return None
 
 
 def check_headers(con) -> dict:
@@ -328,11 +357,15 @@ class YTM:
         self.con = con
         self.api = DataAPI(con)
         self.allow_search = allow_search      # previews never spend 100-unit searches
+        self.preview = False                  # set by run_sync for dry runs: no searches at all
         self._items: dict[str, list[dict]] = {}
         self._lists: list[dict] | None = None
         self._index = None
         self._hdr = None
         self._hdr_tried = False
+        self._inner = None          # signed-in ytmusicapi through the relay: writes with no quota
+        self._inner_tried = False
+        self.notes: list[str] = []  # why free writes / searches stopped, for the run summary
         self.stale_at = None   # set when the library comes from the last saved read, not YouTube
 
     def close(self):
@@ -428,16 +461,19 @@ class YTM:
         return list(cands.values())
 
     def search_songs(self, q: str, limit=10):
+        if self.preview:
+            raise SearchSkipped("previews don't search")
         if not self._hdr_tried:
             self._hdr_tried = True
             try:
-                self._hdr = headers_client(self.con)
+                self._hdr = search_client(self.con)
             except Exception:  # noqa: BLE001
                 self._hdr = None
         if self._hdr is not None:
             try:
                 return [n for n in (norm(r) for r in self._hdr.search(q, filter="songs", limit=limit)) if n]
-            except Exception:  # noqa: BLE001 - fall back to the official search
+            except Exception as e:  # noqa: BLE001 - fall back to the official search
+                self._inner_failed(e, "search")
                 self._hdr = None
         if not self.allow_search:
             raise SearchSkipped("no YouTube searches in this pass")
@@ -446,10 +482,73 @@ class YTM:
         ids = [i["id"]["videoId"] for i in j.get("items", []) if i.get("id", {}).get("videoId")]
         return self._details(ids)
 
+    # --- writes: free through the relay when signed in, else the Data API (quota) -----------
+    @property
+    def free_writes(self) -> bool:
+        from . import relay
+        if not self._inner_tried:
+            self._inner_tried = True
+            if relay.configured() and headers_ok(self.con):
+                try:
+                    self._inner = headers_client(self.con)
+                except Exception as e:  # noqa: BLE001
+                    self._inner_failed(e, "sign-in")
+        return self._inner is not None
+
+    def _inner_failed(self, e: Exception, what: str) -> None:
+        """Stop using the free path for this run; the official API takes over."""
+        from . import relay
+        if isinstance(e, relay.SignedOut):
+            relay.mark_signed_out(self.con, str(e))
+            msg = "YouTube Music browser sign-in expired; paste it again in Setup. Using the official API meanwhile."
+        elif isinstance(e, relay.Blocked):
+            msg = "YouTube asked the home relay to slow down; the rest goes through the official API."
+        elif isinstance(e, relay.RelayError):
+            msg = f"Home relay unavailable ({e}); using the official API."
+        else:
+            msg = f"YouTube Music {what} through the relay failed ({type(e).__name__}); using the official API."
+        if msg not in self.notes:
+            self.notes.append(msg[:200])
+        self._inner = None
+        if isinstance(e, (relay.SignedOut, relay.Blocked, relay.RelayError)):
+            self._hdr = None
+
+    def _free(self, fn, *args, **kw):
+        """Run a free write; None means it could not (and the caller uses the official API)."""
+        if not self.free_writes:
+            return None
+        try:
+            return fn(self._inner, *args, **kw)
+        except Exception as e:  # noqa: BLE001
+            self._inner_failed(e, "write")
+            return None
+
     def like(self, video_id):
+        if self._free(lambda c: c.rate_song(video_id, "LIKE") or True):
+            return
         self.api.call("POST", "videos/rate", WRITE, {"id": video_id, "rating": "like"})
 
+    def add_many(self, playlist_id, video_ids: list[str]) -> bool:
+        """Add songs in batches of 100 with one free request each. False when the free path is
+        not available or failed (nothing partial is assumed: the caller adds one by one)."""
+        for i in range(0, len(video_ids), 100):
+            chunk = video_ids[i:i + 100]
+            r = self._free(lambda c: c.add_playlist_items(playlist_id, chunk, duplicates=False))
+            ok = isinstance(r, dict) and r.get("status") == "STATUS_SUCCEEDED"
+            if not ok:
+                if r is not None:
+                    self._inner_failed(YTMError(f"add_playlist_items: {str(r)[:80]}"), "playlist add")
+                if i:   # earlier chunks went in: report them by raising with the count
+                    raise PartialAdd(i)
+                return False
+        return True
+
     def create_playlist(self, name, description=""):
+        r = self._free(lambda c: c.create_playlist(name, description, privacy_status="PRIVATE"))
+        if isinstance(r, str) and r:
+            return r
+        if r is not None:
+            self._inner_failed(YTMError(f"create_playlist: {str(r)[:80]}"), "create")
         j = self.api.call("POST", "playlists", WRITE, {"part": "snippet,status"},
                           {"snippet": {"title": name, "description": description}, "status": {"privacyStatus": "private"}})
         return j["id"]

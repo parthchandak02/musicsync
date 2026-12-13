@@ -34,13 +34,16 @@
 </section>
 {% endif %}
 {% include "_waiting.html" %}
+{% if st.relay %}<section class="panel"><div class="ph"><h2>Fast sync</h2><a class="btn small" href="/setup#browser">Setup</a></div>
+{% if not st.headers %}<div class="pb"><small>Add your browser sign-in to sync with no daily limit.</small></div>{% endif %}
+{% include "_relay.html" %}</section>{% endif %}
 {% if runs %}
 <section class="panel"><div class="ph"><h2>Runs</h2></div>
 <ul class="rows links">
 {% for r in runs %}{% set s = r.summary|fromjson %}
 <li><a href="/runs/{{ r.id }}">
 <span class="grow"><b>{{ r.started|when }}</b>
-<small>{% if r.status=='error' %}Stopped with an error{% elif r.status=='running' %}Running{% else %}{{ ((s.get('liked_on_ytm') or 0) + (s.get('liked_on_spotify') or 0))|n('like') }} · {{ ((s.get('added_to_ytm_playlists') or 0) + (s.get('added_to_spotify_playlists') or 0))|n('playlist song') }}{% if s.get('ytm_pending') and not r.dry_run %} · {{ s.ytm_pending }} waiting{% elif r.dry_run and s.get('ytm_days') %} · about {{ s.ytm_days|n('day') }}{% endif %}{% endif %}</small></span>
+<small>{% if r.status=='error' %}Stopped with an error{% elif r.status=='running' %}Running{% else %}{{ ((s.get('liked_on_ytm') or 0) + (s.get('liked_on_spotify') or 0))|n('like') }} · {{ ((s.get('added_to_ytm_playlists') or 0) + (s.get('added_to_spotify_playlists') or 0))|n('playlist song') }}{% if s.get('ytm_pending') and not r.dry_run %} · {{ s.ytm_pending }} waiting{% elif r.dry_run and s.get('ytm_minutes') %} · about {{ s.ytm_minutes|n('minute') }}{% elif r.dry_run and s.get('ytm_days') %} · about {{ s.ytm_days|n('day') }}{% endif %}{% endif %}</small></span>
 {% set partial = not r.dry_run and r.status=='ok' and s.get('ytm_pending') %}<span class="tag {{ 'bad' if r.status=='error' else 'warn' if partial else '' if r.dry_run or r.status=='running' else 'ok' }}">{{ 'Failed' if r.status=='error' else 'Running' if r.status=='running' else 'Preview' if r.dry_run else 'Partial' if partial else 'Done' }}</span><span class="chev">{{ icon('chev') }}</span></a></li>
 {% endfor %}</ul></section>
 {% endif %}

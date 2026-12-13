@@ -18,6 +18,7 @@ from .ytm import YTM, QuotaOut, SearchSkipped, YTMError
 
 MAX_SEARCHES = 500     # new song lookups per run (Spotify search is slow on purpose); the rest continue tomorrow
 MAX_WRITES = 1500      # safety cap on changes per run
+MAX_WRITES_FREE = 6000  # the same cap when YouTube writes go through the home relay (no quota)
 
 
 class Run:
@@ -35,6 +36,7 @@ class Run:
         self.to_search: set[str] = set()   # Spotify songs waiting for a YouTube search
         self.later: set[str] = set()       # YouTube songs waiting for a Spotify search
         self.quota_out = False   # YouTube's daily limit reached: YouTube changes wait for tomorrow
+        self.free_writes = False  # YouTube writes go through the home relay (no daily limit)
 
     def count(self, key, n=1):
         self.counts[key] = self.counts.get(key, 0) + n
@@ -77,7 +79,7 @@ def _match(run: Run, from_service, src, sp, ytm):
 
 
 def _write_ok(run: Run, n=1) -> bool:
-    if run.writes + n > MAX_WRITES:
+    if run.writes + n > (MAX_WRITES_FREE if run.free_writes else MAX_WRITES):
         if "write cap reached" not in run.notes:
             run.notes.append("write cap reached")
         return False
@@ -112,7 +114,7 @@ def _was_removed_like(con, service, track_id) -> bool:
 def _ytm_write(run: Run, fn, *args) -> bool:
     """One YouTube write (50 quota units). False when the daily limit is reached: it waits for tomorrow."""
     run.count("ytm_planned")
-    if run.quota_out:
+    if run.quota_out and not run.free_writes:
         run.count("ytm_pending")
         return False
     if run.dry:
@@ -370,9 +372,23 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
                 row.update(sp_id=sid, yt_id=yid, status="paired")
 
         done_yt, done_sp = [], []
+        batch = []
         for vid, label in add_yt:
             if not _write_ok(run):
                 break
+            batch.append((vid, label))
+        if batch and run.free_writes and not run.dry and getattr(ytm, "free_writes", False):
+            try:
+                went = len(batch) if ytm.add_many(yid, [v for v, _ in batch]) else 0
+            except ytm_mod.PartialAdd as e:
+                went = e.done
+            for vid, label in batch[:went]:
+                done_yt.append(vid)
+                run.action("playlist_add", "ytm", yid, vid, label, True)
+            run.count("ytm_planned", went)
+            run.count("ytm_done", went)
+            batch = batch[went:]      # the rest one by one (official API)
+        for vid, label in batch:
             if _ytm_write(run, ytm.add_one, yid, vid):
                 done_yt.append(vid)
                 run.action("playlist_add", "ytm", yid, vid, label, not run.dry)
@@ -415,6 +431,8 @@ def run_sync(dry_run: bool = False) -> int:
         try:
             sp = Spotify(con)
             ytm = YTM(con, allow_search=not dry_run)
+            ytm.preview = dry_run
+            run.free_writes = bool(getattr(ytm, "free_writes", False))
             spent0 = ytm_mod.spent()   # not the day's counter: that one resets at midnight Pacific
             reads = 0
             try:
@@ -450,6 +468,8 @@ def run_sync(dry_run: bool = False) -> int:
                 reads = reads or ytm_mod.spent() - spent0
             if ytm.stale_at:
                 run.counts["ytm_library_at"] = ytm.stale_at
+            run.counts["ytm_free"] = int(run.free_writes)
+            run.notes.extend(n for n in getattr(ytm, "notes", []) if n not in run.notes)
             if run.searches >= MAX_SEARCHES:
                 run.notes.append(f"Looked up {MAX_SEARCHES} new songs; the rest continue next run.")
             run.count("ytm_quota_used", ytm_mod.spent() - spent0)
@@ -482,7 +502,14 @@ def _quota_notes(run: Run, reads: int):
     lookups = len(run.to_search)
     c["ytm_to_search"] = lookups
     c["spotify_to_search"] = len(run.later)
-    if run.dry:
+    if run.dry and run.free_writes:
+        minutes = -(-round((planned + lookups * 2) * 1.1) // 60) if planned or lookups else 0
+        c["ytm_days"] = 0
+        c["ytm_minutes"] = minutes
+        if planned or lookups:
+            run.notes.append(f"YouTube Music: {planned} changes ready, {lookups} songs still to look up. Through the home "
+                             f"relay (no daily limit) that is about {max(minutes, 1)} minute{'s' if minutes > 1 else ''}.")
+    elif run.dry:
         units = planned * ytm_mod.WRITE + lookups * (ytm_mod.SEARCH + ytm_mod.WRITE + 1)
         per_day = max(1000, ytm_mod.STOP_AT - max(reads, 100) * 2)
         days = -(-units // per_day) if units else 0

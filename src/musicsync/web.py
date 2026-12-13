@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import config, db, jobs, matching, spotify, sync, ytm
+from . import config, db, jobs, matching, relay, spotify, sync, ytm
 
 HERE = Path(__file__).parent
 TZ = config.TZ
@@ -50,6 +50,16 @@ def when(ts):
 
 
 env.filters["when"] = when
+
+
+def ago(ts):
+    if not ts:
+        return "never"
+    m = int((time.time() - ts) // 60)
+    return "just now" if m < 1 else f"{m} min ago" if m < 60 else f"{m // 60} h ago" if m < 48 * 60 else when(ts)
+
+
+env.filters["ago"] = ago
 env.filters["n"] = lambda n, word: f"{n} {word}" + ("" if n == 1 else "s")
 env.filters["fromjson"] = lambda s: json.loads(s) if s else {}
 env.globals.update(BASE_URL=config.BASE_URL, AUTH=config.AUTH, sync_at=config.sync_time_label)
@@ -193,6 +203,7 @@ def status(con):
         "headers": bool(db.get(con, "ytm_headers")),
         "spotify_search_wait": (db.get(con, "spotify_search_wait") or 0) if (db.get(con, "spotify_search_wait") or 0) > time.time() else None,
         "headers_check": db.get(con, "ytm_headers_check"),
+        "relay": {"configured": relay.configured(), **(db.get(con, "ytm_relay") or {})} if relay.configured() else None,
     }
 
 
