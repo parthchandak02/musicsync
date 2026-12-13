@@ -250,7 +250,9 @@ def waiting(con) -> list[dict]:
                     "sub": f"Today’s is used up · next run {next_run}"})
     if s.get("ytm_to_search"):
         out.append({"kind": "yt", "text": f"{s['ytm_to_search']:,} Spotify songs still to find on YouTube",
-                    "sub": "About 60 a day, within YouTube’s allowance"})
+                    "sub": "All at the next run, through your home relay (about 1 a second)"
+                    if relay.configured() and (db.get(con, "ytm_relay") or {}).get("online")
+                    else "About 60 a day, within YouTube’s allowance"})
     wait = db.get(con, "spotify_search_wait") or 0
     later = s.get("spotify_to_search", s.get("likes_later", 0) + s.get("playlist_later", 0))
     if wait > time.time():
