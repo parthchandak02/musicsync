@@ -159,6 +159,25 @@
 </ol></details>
 </section>
 {% endif %}
+
+<!-- ============================== how it works ============================== -->
+<section class="panel" id="how">
+<div class="ph"><h2>How sync works</h2></div>
+<ol class="steps">
+<li><div class="body"><span class="t">Reads both libraries</span>
+<small>Likes and playlists on Spotify and YouTube Music. Daily at {{ sync_at() }}, or when you press Sync.</small></div></li>
+<li><div class="body"><span class="t">Matches each song</span>
+<small>By title, artist and length. A match is remembered, so a song is looked up once. Unsure ones wait in Review.</small></div></li>
+<li><div class="body"><span class="t">Adds what’s missing</span>
+<small>Likes, songs in paired playlists, and new private playlists. Never removes or unlikes anything.</small></div></li>
+</ol>
+<ul class="rows plain">
+<li><span class="grow"><b><span class="svc sp"></span>Spotify</b><small>Spotify’s own API, about 500 new songs looked up a run.</small></span></li>
+{% if st.relay %}<li><span class="grow"><b><span class="svc yt"></span>YouTube Music, through your Mac</b><small>This server sends its YouTube Music requests over a private tunnel to your Mac mini, which adds your sign-in and passes them on. Your YouTube sign-in stays on the Mac and is kept fresh every 10 minutes. No daily limit.</small></span></li>
+<li><span class="grow"><b>Backup route</b><small>When the Mac is off or signed out, YouTube’s official API takes over: about 150 changes a day. If the sign-in drops, Home says so; press Sign in on my Mac and sign in in the window that opens there.</small></span></li>
+{% else %}<li><span class="grow"><b><span class="svc yt"></span>YouTube Music</b><small>YouTube’s official API: about 150 changes a day, so a big library takes a few days.</small></span></li>{% endif %}
+</ul>
+</section>
 </div>
 
 {% if st.spotify_app or st.ytm_app %}

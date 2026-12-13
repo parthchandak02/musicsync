@@ -161,12 +161,29 @@ goes to Review; lower is skipped and searched again after 30 days. Up to 1,500 n
 up per run (fewer on the YouTube side, within the daily quota), so a big library catches up over a
 few days. Results are remembered, so each song is searched once.
 
+## How sync works
+
+```
+Spotify  ⇄  your server  ⇄  home relay (optional, keeps the YouTube sign-in)  ⇄  YouTube Music
+```
+
+1. **Read.** Every day at the time you choose (or when you press Sync), the server reads likes
+   and playlists on both services.
+2. **Match.** Each new song is matched (above). Matches are remembered; unsure ones go to Review.
+3. **Add.** Missing likes and playlist songs are added on the other side, and missing playlists
+   are made (private). Nothing is removed.
+
+Home shows the run live (what it is doing, how many of how many, time left) and a Waiting panel
+with what is left and which route it takes. Spotify always uses its official API. YouTube Music
+uses the home relay when it is online and signed in, and the official YouTube Data API (about 150
+changes a day) as the backup.
+
 ## Optional: home relay (no daily limit)
 
 The YouTube Data API allows about 150 changes a day, so a large first sync takes weeks.
 YouTube Music's own web API has no daily limit, but YouTube blocks it from data-center
-addresses. If your server runs in a data center, you can run the small relay in `relay/` on a
-computer at home that is always on, and reach it over a private network such as Tailscale:
+addresses. If your server runs in a data center, run the small relay in `relay/` on a computer at
+home that is always on (a Mac with Google Chrome), and reach it over SSH or a private network:
 
 ```sh
 python3 -c "import secrets; print(secrets.token_urlsafe(36))" > ~/musicsync-relay.token
@@ -176,19 +193,24 @@ MUSICSYNC_RELAY_TOKEN_FILE=~/musicsync-relay.token python3 relay/relay.py --host
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8833:127.0.0.1:8833 <home-computer>
 ```
 
-(Binding the relay to a Tailscale address also works when the home computer's firewall allows it.)
-Then set `MUSICSYNC_RELAY_URL=http://127.0.0.1:8833` and `MUSICSYNC_RELAY_TOKEN` on the server,
-and add your browser sign-in in Setup (from a private window, closed afterwards without
-signing out). Searches, likes and playlist changes then go through the relay, paced at about
-one request a second, and the official API takes over when the relay is offline. The relay uses
-only the Python standard library, allows only YouTube's hosts, and never stores or logs the
-sign-in: the server sends it with each request and refreshes it every 10 minutes. Keep it on a
-private network; anyone with the token can send requests through your home connection.
+Then set `MUSICSYNC_RELAY_URL=http://127.0.0.1:8833` and `MUSICSYNC_RELAY_TOKEN` on the server
+and press **Sign in on my Mac** in Setup. A Chrome window opens on the home computer, in the
+relay's own Chrome profile; sign in to YouTube Music there and it closes by itself. The sign-in
+stays on the home computer (`session.json`, mode 600) and never reaches the server: the relay adds
+it to each request. The relay refreshes it every 10 minutes (`musicsync relay` on the server, or
+its timer) and reloads YouTube Music in the background every 6 hours, so it lasts. If it ever
+drops, Home says "sign-in needed" and the same button opens the window again.
+
+Searches, likes and playlist changes then go through the relay, paced at about one request a
+second, with no daily limit; the official API takes over when the relay is offline or signed out.
+The relay uses only the Python standard library, allows only YouTube's hosts and never logs
+requests. Keep it on a private network: anyone with the token can send requests through your home
+connection.
 
 ## Limits
 
-- YouTube Music has no official API of its own. Syncing uses the official YouTube Data API, whose
-  daily quota allows about 150 changes a day. Optional listening history uses the unofficial
+- YouTube Music has no official API of its own. Without the home relay, syncing uses the official
+  YouTube Data API, whose daily quota allows about 150 changes a day. Optional listening history uses the unofficial
   ytmusicapi and can break when YouTube changes things.
 - YouTube Music listening history is only kept with the optional headers; Spotify's is always kept.
 - Spotify's personal (Development Mode) apps allow up to 5 users and need Premium on the owner.

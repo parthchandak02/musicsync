@@ -322,7 +322,8 @@ def rotate() -> None:
     """What an open YouTube tab does every 10 minutes: Google renews the short-lived cookies."""
     jar = load_jar()
     if not signed_in(jar):
-        state["signin"] = "needs_signin"
+        if state["signin"] != "signing_in":     # a sign-in window may be open right now
+            state["signin"] = "needs_signin"
         return
     res = forward({"method": "POST", "url": ROTATE_URL, "auth": True,
                    "headers": {"Content-Type": "application/json", "Origin": "https://accounts.youtube.com"},

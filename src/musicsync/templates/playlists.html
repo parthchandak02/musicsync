@@ -7,7 +7,7 @@
 <a href="?f=on" {% if f=='on' %}aria-current="page"{% endif %}>On {{ counts.on }}</a>
 <a href="?f=skipped" {% if f=='skipped' %}aria-current="page"{% endif %}>Off {{ counts.skipped }}</a></nav></div>
 
-{% if is_running %}<p class="working"><span class="dot"></span>Syncing now. Reload to see progress.</p>
+{% if is_running %}{% include "_progress.html" %}
 {% elif plan %}<p class="note">{% if plan.dry %}Plan from the preview, {{ plan.at|when }}. Nothing changes until you sync.{% else %}After the sync of {{ plan.at|when }}.{% endif %}</p>{% endif %}
 
 {% if not counts.all %}

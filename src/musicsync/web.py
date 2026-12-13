@@ -207,6 +207,44 @@ def status(con):
     }
 
 
+def relay_ok(con) -> bool:
+    """YouTube Music goes through the Mac: relay online and signed in there."""
+    r = db.get(con, "ytm_relay") or {}
+    return relay.configured() and bool(r.get("online")) and r.get("signin") == "signed_in"
+
+
+def progress(con) -> dict | None:
+    """The running sync's live line: phase, counts and a time left, or None when nothing runs."""
+    run = con.execute("SELECT id, dry_run, started FROM sync_runs WHERE kind='sync' AND status='running' AND started > ? "
+                      "ORDER BY id DESC LIMIT 1", (time.time() - 3 * 3600,)).fetchone()
+    if not run:
+        return None
+    p = db.get(con, "sync_progress") or {}
+    if p.get("run_id") != run["id"]:
+        p = {"phase": "Syncing now", "done": 0, "total": 0}
+    out = {"running": True, "run_id": run["id"], "dry": bool(run["dry_run"]), "phase": p.get("phase") or "Syncing now",
+           "detail": p.get("detail") or "", "done": p.get("done", 0), "total": p.get("total", 0),
+           "route": "mac" if relay_ok(con) else "official", "eta": ""}
+    span, did = (p.get("at", 0) - p.get("since", 0)), out["done"] - p.get("done0", 0)
+    if out["total"] and did > 0 and span > 5:
+        mins = (out["total"] - out["done"]) * span / did / 60
+        out["eta"] = "under a minute left" if mins < 1 else f"about {round(mins)} min left" if mins < 90 \
+            else f"about {mins / 60:.1f} hours left"
+    out["count"] = f"{out['done']:,} of {out['total']:,}" if out["total"] else ""
+    return out
+
+
+def _prog():
+    with db.db() as con:
+        return progress(con)
+
+
+@app.get("/api/progress")
+def api_progress():
+    with db.db() as con:
+        return progress(con) or {"running": False}
+
+
 @app.get("/", response_class=HTMLResponse)
 def home():
     with db.db() as con:
@@ -219,8 +257,10 @@ def home():
         real_runs = con.execute("SELECT COUNT(*) FROM sync_runs WHERE kind='sync' AND dry_run=0 AND status='ok'").fetchone()[0]
     with db.db() as con:
         wait = waiting(con)
+        prog = progress(con)
+        mac = relay_ok(con)
     return page("home.html", st=st, runs=runs, review=review, likes=likes, links=links, wait=wait,
-                is_running=running(), first=real_runs == 0, nav="home")
+                is_running=bool(prog), prog=prog, mac=mac, first=real_runs == 0, nav="home")
 
 
 def waiting(con) -> list[dict]:
@@ -239,20 +279,29 @@ def waiting(con) -> list[dict]:
     queued = real.get("ytm_pending", 0)
     ready = s.get("ytm_planned", 0) if full and full[0][0] else 0
     left = max(0, ytm.STOP_AT - q["used"])
-    if queued:
-        out.append({"kind": "yt", "text": f"{queued:,} YouTube Music changes wait for YouTube’s daily allowance",
-                    "sub": f"Next run {next_run}"})
-    elif ready and left < 50:
-        out.append({"kind": "yt", "text": f"{ready:,} YouTube Music changes are ready",
-                    "sub": f"Today’s YouTube allowance is used up · next run {next_run}"})
-    elif left < 50 and db.get(con, "ytm_auth"):
-        out.append({"kind": "yt", "text": "YouTube Music waits for tomorrow’s allowance",
-                    "sub": f"Today’s is used up · next run {next_run}"})
-    if s.get("ytm_to_search"):
-        out.append({"kind": "yt", "text": f"{s['ytm_to_search']:,} Spotify songs still to find on YouTube",
-                    "sub": "All at the next run, through your home relay (about 1 a second)"
-                    if relay.configured() and (db.get(con, "ytm_relay") or {}).get("online")
-                    else "About 60 a day, within YouTube’s allowance"})
+    mac = relay_ok(con)
+    now_running = progress(con) is not None
+    route = "Going through your Mac now (no daily limit)" if now_running else f"Through your Mac at the next run, {next_run} (no daily limit)"
+    if mac:
+        n = ready or queued   # the newest plan: a preview's if it is newer than the last real run
+        if n:
+            out.append({"kind": "yt", "text": f"{n:,} YouTube Music changes to make", "sub": route})
+        if s.get("ytm_to_search"):
+            out.append({"kind": "yt", "text": f"{s['ytm_to_search']:,} Spotify songs still to find on YouTube",
+                        "sub": route + (" · about 1 a second" if not now_running else "")})
+    else:
+        if queued:
+            out.append({"kind": "yt", "text": f"{queued:,} YouTube Music changes wait for YouTube’s daily allowance",
+                        "sub": f"Next run {next_run}"})
+        elif ready and left < 50:
+            out.append({"kind": "yt", "text": f"{ready:,} YouTube Music changes are ready",
+                        "sub": f"Today’s YouTube allowance is used up · next run {next_run}"})
+        elif left < 50 and db.get(con, "ytm_auth"):
+            out.append({"kind": "yt", "text": "YouTube Music waits for tomorrow’s allowance",
+                        "sub": f"Today’s is used up · next run {next_run}"})
+        if s.get("ytm_to_search"):
+            out.append({"kind": "yt", "text": f"{s['ytm_to_search']:,} Spotify songs still to find on YouTube",
+                        "sub": "About 60 a day, within YouTube’s allowance"})
     wait = db.get(con, "spotify_search_wait") or 0
     later = s.get("spotify_to_search", s.get("likes_later", 0) + s.get("playlist_later", 0))
     if wait > time.time():
@@ -260,9 +309,9 @@ def waiting(con) -> list[dict]:
                     "sub": f"Spotify asked us to wait, until {when(wait)}"})
     elif later:
         out.append({"kind": "sp", "text": f"{later:,} YouTube songs still to find on Spotify", "sub": "500 per run"})
-    if out:
-        out.append({"kind": "", "text": f"YouTube allowance today: {q['used']:,} of {ytm.STOP_AT:,} used",
-                    "sub": "Resets at midnight Pacific"})
+    if out and not mac:   # the official API is in use: its daily allowance is what paces YouTube Music
+        out.append({"kind": "", "text": f"Backup route: YouTube allowance today {q['used']:,} of {ytm.STOP_AT:,} used",
+                    "sub": "Your Mac isn’t reachable or signed in, so the official route is used · resets at midnight Pacific"})
     return out
 
 
@@ -412,7 +461,7 @@ def playlists_page(f: str = "all"):
     counts = {"all": len(rows), "on": sum(r["on"] for r in rows), "skipped": sum(not r["on"] for r in rows)}
     shown = [r for r in rows if f == "all" or (f == "on") == r["on"]]
     return page("playlists.html", rows=shown, counts=counts, f=f, plan=plan, plan_run=dict(run) if run else None,
-                st=st, is_running=running(), nav="playlists")
+                st=st, is_running=running(), prog=_prog(), nav="playlists")
 
 
 @app.post("/playlists/toggle")

@@ -37,6 +37,22 @@ class Run:
         self.later: set[str] = set()       # YouTube songs waiting for a Spotify search
         self.quota_out = False   # YouTube's daily limit reached: YouTube changes wait for tomorrow
         self.free_writes = False  # YouTube writes go through the home relay (no daily limit)
+        self.second = False       # the second pass (new songs looked up)
+        self._p = {"phase": None, "since": 0.0, "at": 0.0, "done0": 0}
+
+    def progress(self, phase: str, done: int = 0, total: int = 0, detail: str = ""):
+        """What the run is doing now, for the live line on Home (written at most every 2 seconds)."""
+        t, p = time.time(), self._p
+        if self.second:
+            phase = "New songs: " + phase[0].lower() + phase[1:]
+        if phase != p["phase"]:
+            p.update(phase=phase, since=t, done0=done)
+        elif t - p["at"] < 2 and done < total:
+            return
+        p["at"] = t
+        db.put(self.con, "sync_progress", {"run_id": self.id, "dry": self.dry, "relay": self.free_writes,
+                                           "phase": phase, "detail": detail, "done": done, "total": total,
+                                           "since": p["since"], "done0": p["done0"], "at": t})
 
     def count(self, key, n=1):
         self.counts[key] = self.counts.get(key, 0) + n
@@ -46,6 +62,7 @@ class Run:
                          (self.id, action, service, target, track_id, detail, int(done)))
 
     def finish(self, status, error=None):
+        self.con.execute("DELETE FROM settings WHERE key='sync_progress'")
         self.con.execute("UPDATE sync_runs SET finished=?, status=?, summary=?, error=? WHERE id=?",
                          (db.now(), status, json.dumps({**self.counts, "notes": self.notes}), error, self.id))
         self.con.commit()
@@ -151,10 +168,14 @@ def sync_likes(run: Run, sp: Spotify, ytm: YTM):
     run.counts["ytm_likes"] = len(yt_ids)
 
     to_ytm, to_sp = [], []
+    total, i = len(yt_tracks) + len(sp_tracks), 0
+    run.progress("Matching liked songs", 0, total)
     no_rate = set(db.get(run.con, "ytm_no_rate") or [])   # videos whose owner turned likes off
     # YouTube -> Spotify first: Spotify searches are free, and every pair found there saves a
     # YouTube search below. Oldest first, so the other side ends up in roughly the same order.
     for t in reversed(yt_tracks):
+        i += 1
+        run.progress("Matching liked songs", i, total)
         other, status = _match(run, "ytm", t, sp, ytm)
         if not other:
             run.count(f"likes_{status}")
@@ -164,6 +185,8 @@ def sync_likes(run: Run, sp: Spotify, ytm: YTM):
             continue
         to_sp.append((t, other))
     for t in reversed(sp_tracks):
+        i += 1
+        run.progress("Matching liked songs", i, total)
         other, status = _match(run, "spotify", t, sp, ytm)
         if not other:
             run.count(f"likes_{status}")
@@ -174,7 +197,8 @@ def sync_likes(run: Run, sp: Spotify, ytm: YTM):
             continue
         to_ytm.append((t, other))
 
-    for t, vid in to_ytm:
+    for i, (t, vid) in enumerate(to_ytm, 1):
+        run.progress("Liking songs on YouTube Music", i, len(to_ytm))
         if not _ytm_write(run, ytm.like, vid):
             continue
         if not run.dry:
@@ -301,7 +325,8 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
     con.commit()
 
     sp_cache: dict[str, list] = {}
-    for sid, yid, name, key in pairs:
+    for n, (sid, yid, name, key) in enumerate(pairs):
+        run.progress("Playlists", n, len(pairs), name)
         row = {"key": key, "name": name, "sp_id": sid, "yt_id": yid, "sp_count": sp_count.get(sid), "yt_count": yt_count.get(yid),
                "status": "paired", "to_yt": 0, "to_sp": 0, "pending_yt": 0}
         plan.append(row)
@@ -435,6 +460,7 @@ def run_sync(dry_run: bool = False) -> int:
             ytm = YTM(con, allow_search=not dry_run)
             ytm.preview = dry_run
             run.free_writes = bool(getattr(ytm, "free_writes", False))
+            run.progress("Reading your libraries")
             spent0 = ytm_mod.spent()   # not the day's counter: that one resets at midnight Pacific
             reads = 0
             try:
@@ -462,6 +488,7 @@ def run_sync(dry_run: bool = False) -> int:
                                          "they are looked up at the next run.")
                     else:
                         _second_pass(run)
+                        run.second = True
                         sync_likes(run, sp, ytm)
                         sync_playlists(run, sp, ytm)
             except QuotaOut:

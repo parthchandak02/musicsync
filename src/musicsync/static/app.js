@@ -13,3 +13,23 @@ document.addEventListener("click", async (e) => {
   b.classList.add("copied"); label.textContent = "Copied";
   setTimeout(() => { b.classList.remove("copied"); label.textContent = old; }, 1600);
 });
+
+// Live sync line (Home, Playlists): asks the server every 3 seconds, reloads the page when the run ends.
+const live = document.querySelector("[data-live]");
+if (live) {
+  const $ = (k) => live.querySelector(`[data-${k}]`);
+  const tick = async () => {
+    let p;
+    try { p = await (await fetch("/api/progress", { cache: "no-store" })).json(); } catch { return setTimeout(tick, 6000); }
+    if (!p.running) return location.reload();
+    $("phase").textContent = p.phase + (p.dry ? " (preview)" : "");
+    $("detail").textContent = p.detail || "";
+    $("count").textContent = p.count || "";
+    $("eta").textContent = p.eta || "";
+    $("route").textContent = p.route === "mac" ? "Through your Mac" : "Backup route (official API)";
+    const bar = $("bar");
+    bar.hidden = !p.total; bar.max = p.total || 1; bar.value = p.done || 0;
+    setTimeout(tick, 3000);
+  };
+  setTimeout(tick, 3000);
+}

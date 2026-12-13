@@ -1,0 +1,20 @@
+{% set r = st.relay %}
+<section class="panel" id="how"><div class="ph"><h2>How sync works</h2><a class="btn small" href="/setup#how">More</a></div>
+<div class="flow" role="img" aria-label="Spotify, then this server, {% if r %}then your Mac, {% endif %}then YouTube Music">
+<div class="node"><i><span class="svc sp"></span></i><b>Spotify</b></div>
+<span class="arrow" aria-hidden="true">⇄</span>
+<div class="node"><i>{{ icon('server') }}</i><b>Server</b><small>matches songs</small></div>
+{% if r %}<span class="arrow" aria-hidden="true">⇄</span>
+<div class="node mac"><i>{{ icon('mac') }}</i><b>Your Mac</b><small>{{ 'signed in' if mac else 'sign-in needed' if r.online else 'offline' }}</small></div>{% endif %}
+<span class="arrow" aria-hidden="true">⇄</span>
+<div class="node"><i><span class="svc yt"></span></i><b>YouTube Music</b></div>
+</div>
+<ul class="how">
+<li><span><b>Daily at {{ sync_at() }}</b>, and when you press Sync.</span></li>
+{% if r %}<li><span><b>Your Mac</b> handles YouTube Music, signed in there: no daily limit. Backup: YouTube’s official route, about 150 changes a day.</span></li>
+{% else %}<li><span>YouTube Music changes use YouTube’s official route: about 150 a day.</span></li>{% endif %}
+<li><span><b>Only adds.</b> Nothing is ever removed or unliked.</span></li>
+<li><span><b>Unsure matches</b> wait in Review.</span></li>
+</ul>
+{% if r %}{% include "_relay.html" %}{% endif %}
+</section>
