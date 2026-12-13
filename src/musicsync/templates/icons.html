@@ -19,5 +19,16 @@
 {%- elif name == 'out' %}<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3"/>
 {%- elif name == 'key' %}<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3"/>
 {%- elif name == 'pencil' %}<path d="M4 20h4L19 9l-4-4L4 16v4z"/>
+{%- elif name == 'note' %}<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>
+{%- elif name == 'clock' %}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+{%- elif name == 'plus' %}<path d="M12 5v14M5 12h14"/>
+{%- elif name == 'route' %}<circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h7.5"/>
+{%- elif name == 'info' %}<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>
 {%- endif %}</svg>
+{%- endmacro %}
+
+{#- Cover art: a fixed-size square (or round, cls 'round') with the first letter underneath; the
+    picture loads lazily on top and app.js drops it if it fails, so the letter shows instead. -#}
+{%- macro art(src, label='', cls='') -%}
+<span class="art {{ cls }}" aria-hidden="true"><span>{{ (label or '♪')|trim|first|upper }}</span>{% if src %}<img src="{{ src }}" alt="" loading="lazy" decoding="async" width="64" height="64">{% endif %}</span>
 {%- endmacro %}

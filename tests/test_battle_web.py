@@ -144,7 +144,7 @@ def test_home_shows_zero_not_dash_after_a_sync(app):
             con.execute("INSERT INTO likes (service, track_id, first_seen) VALUES ('spotify',?,?)", (f"s{i}", time.time()))
     add_run(m.db, summary={"spotify_likes": 3, "ytm_likes": 0, "notes": []})
     html = c.get("/").text
-    pair = text(re.search(r'<div class="pair">(.*?)</div></div>', html, re.S).group(1))
+    pair = text(re.search(r'<div class="pair">(.*?)<div class="hero-foot">', html, re.S).group(1))
     assert "3" in pair and "–" not in pair, pair
 
 
@@ -494,7 +494,7 @@ def test_playlists_switched_off_row_does_not_keep_its_old_label(app):
     put_plan(m, [dict(PLAN[0])])
     c.post("/playlists/toggle", data={"key": "sp:a", "on": "0"})
     html = c.get("/playlists").text
-    row = re.search(r"<li><span class=\"grow\"><b>Road trip</b>.*?</li>", html, re.S).group(0)
+    row = re.search(r"<li[^>]*>(?:(?!</li>).)*?<b>Road trip</b>.*?</li>", html, re.S).group(0)
     assert 'aria-pressed="false"' in row
     # whatever the plan label for a playlist to be made ("New on YouTube" / "Copy to YouTube")
     assert "New on YouTube" not in row and "Copy to YouTube" not in row

@@ -29,6 +29,39 @@ as small service dots; Instrument Serif + Instrument Sans, bundled (no font requ
 `.warn`), `.btn` (`.main` `.small` `.danger`), `.toggle` + `.switch`, `.seg` view bar,
 `.steps` (numbered, ✓ when done), `.copy` (value + Copy button). One icon set in icons.html.
 
+Added in the Dec 2026 polish pass:
+- **Quiet panels.** The panel header has no rule under it; rows are split by hairlines inset 20 px
+  from both edges (`li + li::before`), so panels read as one calm block. Light theme panels carry
+  a soft `--lift` shadow; dark has none.
+- **Cover art** `art(src, label, cls)` macro in icons.html: fixed square (44 px; `.sm` 40, `.lg` 52,
+  `.round` for artists), `loading="lazy"`, sizes from classes only (CSP: no inline styles). The
+  label's first letter sits underneath, so a missing or broken picture (app.js drops it) shows the
+  letter on a soft tile. Pictures come from `tracks.extra.image` (Spotify album art, YouTube
+  thumbnails); `cover` filter only lets `https:` and `data:image/` through.
+- `.badge`: art with the service dot on its corner (recently played, review).
+- `.covers`: overlapping covers. Home: a fanned stack of the 3 newest liked covers above each
+  side's count. Playlists: Spotify cover in front, YouTube behind; a side still to make shows a
+  dashed ghost tile. Playlist covers come from the newest snapshot's first song with a picture.
+- `.mark`: round status icon before a run row (✓ done, eye preview, × failed, clock partial or
+  running); on phones the run's tag is visually hidden and the mark carries the status.
+- `.hint`: one muted line with an info icon instead of a tinted note box for plain information.
+- `.empty-state`: icon, short title, one line, and the next action when there is one.
+- `.flow` stepper (How sync works): nodes joined by a line; across on wide screens, down on
+  phones (no squeezed labels). The Mac node shows its state as a tag: signed in / sign-in needed /
+  offline.
+- `.facts`: short icon + text lines in a two-column grid (one column on phones).
+- `.bar`: a `<progress>` per row for values against the week's top (Stats, This week).
+- Live sync line `.live`: pulsing dot, phase + detail, slim bar with a slow sheen; no total yet =
+  indeterminate sweep. All motion sits in `prefers-reduced-motion: no-preference`; with reduce,
+  nothing moves. Page changes cross-fade (view transitions, 120 ms).
+- Page titles 44 px serif on wide screens, 36 px on phones; stat numbers 34 px (Home 60 px).
+- Playlists use two columns of rows from 980 px.
+
+`/compare` (signed in) shows before/after screenshots from `src/musicsync/static_private/compare/`
+(also in `docs/screens/compare/`). Screenshots always come from `scripts/seed_demo.py` data
+(made-up gradient covers as data: URLs; `relay` and `running` args add the Mac route and a sync in
+progress), never the live site.
+
 ## Screens
 - Home: before setup, two rows (Spotify, YouTube Music) and Start setup. After: likes on both
   sides, one main action (Preview sync before the first real sync, then Sync now), runs list.

@@ -1,6 +1,24 @@
-"""Fill a throwaway data dir with believable state for screenshots (MUSICSYNC_DATA_DIR must point at it)."""
+"""Fill a throwaway data dir with believable state for screenshots (MUSICSYNC_DATA_DIR must point at it).
+Cover art is made up here as small gradient SVGs (data: URLs), so screenshots never fetch real images."""
 import json, sys, time
+from urllib.parse import quote
 from musicsync import db
+
+HUES = [(160, 200), (12, 40), (265, 300), (200, 230), (330, 20), (45, 90), (180, 140), (290, 340), (100, 160), (220, 280)]
+
+
+def cover(i):
+    a, b = HUES[i % len(HUES)]
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+           f'<stop offset="0" stop-color="hsl({a},62%,52%)"/><stop offset="1" stop-color="hsl({b},58%,24%)"/></linearGradient></defs>'
+           f'<rect width="64" height="64" fill="url(#g)"/><circle cx="{18 + i * 7 % 30}" cy="{40 - i * 5 % 20}" r="{10 + i % 4 * 4}" fill="#fff" fill-opacity=".16"/></svg>')
+    return "data:image/svg+xml," + quote(svg)
+
+
+SONGS = [("Yellow", "Coldplay"), ("Tum Hi Ho", "Arijit Singh"), ("Kesariya", "Arijit Singh"), ("Levitating", "Dua Lipa"),
+         ("Blinding Lights", "The Weeknd"), ("Channa Mereya", "Arijit Singh"), ("Fix You", "Coldplay"), ("Raataan Lambiyan", "Jubin Nautiyal"),
+         ("As It Was", "Harry Styles"), ("Apna Bana Le", "Arijit Singh"), ("Heat Waves", "Glass Animals"), ("Shape of You", "Ed Sheeran")]
+
 mode = sys.argv[1] if len(sys.argv) > 1 else "full"
 with db.db() as con:
     db.put(con, "spotify_app", {"client_id": "3f9a1c0d2b7e4e8f9a6b5c4d3e2f1a0b", "client_secret": "y"})
@@ -9,27 +27,54 @@ with db.db() as con:
         db.put(con, "ytm_app", {"client_id": "123456789012-abcdefghijklmnop.apps.googleusercontent.com", "client_secret": "z"})
         db.put(con, "ytm_pending", {"user_code": "KQX-RVW-PLM", "verification_url": "https://www.google.com/device", "device_code": "d"})
         print("seeded setup"); raise SystemExit
+    db.put(con, "spotify_token", {"access_token": "demo", "refresh_token": "demo", "expires_at": time.time() + 10**9})
     db.put(con, "ytm_auth", {"kind": "oauth", "token": {}})
     db.put(con, "ytm_check", {"ok": True, "error": None, "at": time.time()})
-    db.put(con, "top_medium_term", {"at": time.time() + 10**9, "artists": [{"name": n, "genres": ["bollywood"], "image": None} for n in ["Arijit Singh", "Coldplay", "Pritam", "Dua Lipa"]],
-        "tracks": [{"id": str(i), "title": t, "artists": [a], "extra": {}} for i, (t, a) in enumerate([("Tum Hi Ho", "Arijit Singh"), ("Yellow", "Coldplay"), ("Levitating", "Dua Lipa")])]})
+    artists = ["Arijit Singh", "Coldplay", "Pritam", "Dua Lipa", "The Weeknd", "Shreya Ghoshal", "Harry Styles", "A. R. Rahman"]
+    top = {"at": time.time() + 10**9,
+           "artists": [{"name": n, "genres": g, "image": cover(i + 3) if i != 5 else None}
+                       for i, (n, g) in enumerate(zip(artists, [["filmi", "bollywood"], ["pop", "rock"], ["filmi"], ["dance pop"],
+                                                               ["r&b"], ["filmi"], ["pop"], ["filmi", "soundtrack"]]))],
+           "tracks": [{"id": f"s{i}", "title": t, "artists": [a], "extra": {"image": cover(i)} if i != 4 else {}}
+                      for i, (t, a) in enumerate(SONGS[:8])]}
+    for r in ("short_term", "medium_term", "long_term"):
+        db.put(con, f"top_{r}", top)
     now = time.time()
-    for i, (t, a, s) in enumerate([("Yellow", "Coldplay", "spotify"), ("Tum Hi Ho", "Arijit Singh", "ytm"), ("Kesariya", "Arijit Singh", "spotify")]):
-        db.upsert_track(con, s, {"id": f"t{i}", "title": t, "artists": [a], "duration_ms": 200000})
-        con.execute("INSERT INTO likes (service, track_id, first_seen) VALUES (?,?,?)", (s, f"t{i}", now))
+    for i, (t, a) in enumerate(SONGS):
+        s = "spotify" if i % 3 else "ytm"
+        db.upsert_track(con, s, {"id": f"t{i}", "title": t, "artists": [a], "duration_ms": 200000,
+                                 "extra": {"image": cover(i)} if i != 7 else None})
+        con.execute("INSERT INTO likes (service, track_id, first_seen) VALUES (?,?,?)", (s, f"t{i}", now - i * 600))
         con.execute("INSERT INTO plays VALUES (?,?,?,?,?)", (s, f"t{i}", now - i * 3600, "exact", None))
-    db.upsert_track(con, "spotify", {"id": "r1", "title": "Channa Mereya", "artists": ["Arijit Singh"], "duration_ms": 289000})
+    db.upsert_track(con, "spotify", {"id": "r1", "title": "Channa Mereya", "artists": ["Arijit Singh"], "duration_ms": 289000,
+                                     "extra": {"image": cover(5)}})
+    db.upsert_track(con, "ytm", {"id": "v9", "title": "Channa Mereya (From \"Ae Dil Hai Mushkil\")", "artists": ["Pritam", "Arijit Singh"],
+                                 "duration_ms": 289000, "extra": {"image": cover(5)}})
     con.execute("INSERT INTO track_matches VALUES (?,?,?,?,?,?,?,?,?)", ("r1", "v9", 0.7, "search", "review", "spotify", "r1",
         json.dumps([{"id": "v9", "title": "Channa Mereya (From \"Ae Dil Hai Mushkil\")", "artists": ["Pritam", "Arijit Singh"], "duration_ms": 289000, "score": .7},
                     {"id": "v8", "title": "Channa Mereya (Unplugged)", "artists": ["Arijit Singh"], "duration_ms": 250000, "score": .62}]), now))
     con.execute("INSERT INTO playlist_links VALUES ('p1','y1','Road trip',1,?)", (now,))
     con.execute("INSERT INTO playlist_links VALUES ('p2','y2','Wedding sangeet mix with a long name',0,?)", (now,))
-    con.execute("INSERT INTO playlists VALUES ('spotify','p1','Road trip',1,42,?)", (now,))
-    con.execute("INSERT INTO playlists VALUES ('ytm','y1','Road trip',1,40,?)", (now,))
+    con.execute("INSERT INTO playlist_links VALUES ('p3','y3','Sunday morning',1,?)", (now,))
+    for svc, pid, name, n in [("spotify", "p1", "Road trip", 42), ("ytm", "y1", "Road trip", 40), ("spotify", "p3", "Sunday morning", 18),
+                              ("ytm", "y3", "Sunday morning", 18), ("spotify", "p4", "Gym", 61), ("ytm", "y5", "Old favourites", 0)]:
+        con.execute("INSERT INTO playlists VALUES (?,?,?,1,?,?)", (svc, pid, name, n, now))
+    for svc, pid, ids in [("spotify", "p1", ["t1", "t2"]), ("ytm", "y1", ["t0", "t3"]), ("spotify", "p3", ["t5"]), ("ytm", "y3", ["t6"]),
+                          ("spotify", "p4", ["t4"])]:
+        con.execute("INSERT INTO playlist_snapshots (service, playlist_id, taken, items) VALUES (?,?,?,?)", (svc, pid, now, json.dumps(ids)))
     cur = con.execute("INSERT INTO sync_runs (kind, dry_run, started, finished, status, summary) VALUES ('sync',1,?,?,'ok',?)",
         (now - 600, now - 500, json.dumps({"spotify_likes": 812, "ytm_likes": 403, "liked_on_ytm": 420, "liked_on_spotify": 11, "added_to_ytm_playlists": 96, "playlists_synced": 9, "likes_review": 14, "likes_none": 6, "notes": []})))
     for i in range(5):
         con.execute("INSERT INTO sync_actions (run_id, action, service, target, track_id, detail, done) VALUES (?,?,?,?,?,?,0)",
             (cur.lastrowid, "like", "ytm", "likes", f"v{i}", f"Song {i} by Artist {i}"))
+    for name, song in [("Road trip", "Yellow by Coldplay"), ("Road trip", "Fix You by Coldplay"), ("Sunday morning", "Kesariya by Arijit Singh")]:
+        con.execute("INSERT INTO sync_actions (run_id, action, service, target, track_id, detail, done) VALUES (?,?,?,?,?,?,0)",
+            (cur.lastrowid, "playlist_add", "ytm", "y1", "x", f"{name}\t{song}"))
     con.execute("INSERT INTO sync_runs (kind, dry_run, started, finished, status, error) VALUES ('sync',0,?,?,'error','SpotifyError: 403 Active premium subscription required')", (now - 90000, now - 89990))
+    if "relay" in sys.argv:   # serve with MUSICSYNC_RELAY_URL / _TOKEN set to see the Mac route
+        db.put(con, "ytm_relay", {"online": True, "signin": "signed_in", "at": now, "keepalive_at": now - 300, "last_request": now - 120})
+    if "running" in sys.argv:   # a sync in progress, for the live line
+        cur = con.execute("INSERT INTO sync_runs (kind, dry_run, started, status) VALUES ('sync',0,?,'running')", (now - 240,))
+        db.put(con, "sync_progress", {"run_id": cur.lastrowid, "phase": "Matching liked songs", "detail": "Kesariya by Arijit Singh",
+                                      "done": 1240, "total": 3100, "done0": 400, "since": now - 200, "at": now})
 print("seeded")

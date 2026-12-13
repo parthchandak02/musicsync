@@ -7,30 +7,41 @@
 <a href="?f=on" {% if f=='on' %}aria-current="page"{% endif %}>On {{ counts.on }}</a>
 <a href="?f=skipped" {% if f=='skipped' %}aria-current="page"{% endif %}>Off {{ counts.skipped }}</a></nav></div>
 
-{% if is_running %}{% include "_progress.html" %}
-{% elif plan %}<p class="note">{% if plan.dry %}Plan from the preview, {{ plan.at|when }}. Nothing changes until you sync.{% else %}After the sync of {{ plan.at|when }}.{% endif %}</p>{% endif %}
+{% if is_running %}<section class="panel live-wrap">{% include "_progress.html" %}</section>
+{% elif plan %}<p class="hint">{{ icon('info') }}<span>{% if plan.dry %}Plan from the preview, {{ plan.at|when }}. Nothing changes until you sync.{% else %}After the sync of {{ plan.at|when }}.{% endif %}</span></p>{% endif %}
 
 {% if not counts.all %}
-<section class="panel"><p class="empty">{% if st.spotify and st.ytm_ok %}Run a preview to see how your playlists pair up.{% else %}Connect Spotify and YouTube Music first.{% endif %}</p>
-{% if st.spotify and st.ytm_ok and not is_running %}<form method="post" action="/sync" class="pb"><button class="btn main" name="dry" value="1">{{ icon('eye') }}Preview</button></form>{% endif %}</section>
+<section class="panel"><div class="empty-state">{{ icon('list') }}
+<b>No playlists yet</b>
+<span>{% if st.spotify and st.ytm_ok %}Run a preview to see how your playlists pair up.{% else %}Connect Spotify and YouTube Music first.{% endif %}</span>
+{% if st.spotify and st.ytm_ok and not is_running %}<form method="post" action="/sync"><button class="btn main" name="dry" value="1">{{ icon('eye') }}Preview</button></form>
+{% elif not (st.spotify and st.ytm_ok) %}<a class="btn" href="/setup">{{ icon('link') }}Open setup</a>{% endif %}
+</div></section>
 {% else %}
+{% set pics = playlist_covers() %}
 <section class="panel">
-<ul class="rows">
+<ul class="rows pls">
 {% for r in rows %}{% set lab = labels.get(r.status, (r.status, '')) %}
-<li><span class="grow"><b>{{ r.name }}</b>
-<small><span class="svc sp"></span>{% if r.sp_id %}{{ r.sp_count if r.sp_count is not none else '–' }}{% elif r.status == 'create_sp' %}to make{% else %}–{% endif %}
-&nbsp;·&nbsp;<span class="svc yt"></span>{% if r.yt_id %}{{ r.yt_count if r.yt_count is not none else '–' }}{% elif r.status == 'create_yt' %}to make{% else %}–{% endif %}
-{% if r.added_sp or r.added_yt %} · added {{ r.added_sp or 0 }} → Spotify, {{ r.added_yt or 0 }} → YouTube{% endif %}
-{% if r.to_sp %} · +{{ r.to_sp }} → Spotify{% endif %}{% if r.to_yt %} · +{{ r.to_yt }} → YouTube{% endif %}
-{% if r.pending_yt %} · {{ r.pending_yt }} wait for tomorrow{% endif %}</small></span>
+<li class="{{ '' if r.on else 'is-off' }}">
+{% set a, b = pics.get('sp:' ~ r.sp_id) if r.sp_id else none, pics.get('yt:' ~ r.yt_id) if r.yt_id else none %}
+<span class="covers">{{ art(a or b, r.name) }}{% if r.sp_id and r.yt_id %}{{ art(b if a else none, ' ') }}{% else %}<span class="art ghost" aria-hidden="true"></span>{% endif %}</span>
+<span class="grow"><b>{{ r.name }}</b>
+<small class="meta">
+<span><span class="svc sp" title="Spotify"></span>{% if r.sp_id %}{{ r.sp_count if r.sp_count is not none else '–' }}{% elif r.status == 'create_sp' %}to make{% else %}–{% endif %}</span>
+<span><span class="svc yt" title="YouTube Music"></span>{% if r.yt_id %}{{ r.yt_count if r.yt_count is not none else '–' }}{% elif r.status == 'create_yt' %}to make{% else %}–{% endif %}</span>
 {% if r.on and r.status in ('skipped', 'off', 'dup') %}<span class="tag ok">On next sync</span>{% elif not r.on and r.status not in ('skipped', 'off', 'dup') %}<span class="tag">Off</span>{% elif r.on or r.status != 'off' %}<span class="tag {{ lab[1] }}">{{ lab[0] }}</span>{% endif %}
+{% if r.added_sp or r.added_yt %}<span class="chg">added {{ r.added_sp or 0 }} → Spotify, {{ r.added_yt or 0 }} → YouTube</span>{% endif %}
+{% if r.to_sp %}<span class="chg">+{{ r.to_sp }} → Spotify</span>{% endif %}{% if r.to_yt %}<span class="chg">+{{ r.to_yt }} → YouTube</span>{% endif %}
+{% if r.pending_yt %}<span>{{ r.pending_yt }} wait for tomorrow</span>{% endif %}</small></span>
 <form method="post" action="/playlists/toggle"><input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="on" value="{{ '0' if r.on else '1' }}"><input type="hidden" name="f" value="{{ f }}">
 <button class="toggle" aria-pressed="{{ 'true' if r.on else 'false' }}" aria-label="Sync {{ r.name }}"><span class="switch" aria-hidden="true"><span></span></span></button></form></li>
 {% else %}<li class="muted">None here.</li>
 {% endfor %}</ul></section>
 {% if st.spotify and st.ytm_ok and not is_running %}
+<div class="bottom-actions">
 <form method="post" action="/sync" class="actions"><button class="btn main" name="dry" value="0">{{ icon('sync') }}Sync now</button><button class="btn" name="dry" value="1">{{ icon('eye') }}Preview</button></form>
-<small class="muted">Sync now does likes and every switched-on playlist, both ways. Songs are only added; songs you remove stay removed. New copies are private.</small>
+<small class="muted">Likes and every switched-on playlist, both ways. Only adds; new copies are private.</small>
+</div>
 {% endif %}
 {% endif %}
 {% endblock %}
