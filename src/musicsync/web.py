@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import threading
 import time
@@ -14,7 +15,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -503,7 +504,7 @@ def stats_page(range: str = "medium_term"):
             top = cache or {}
         plays = {r["service"]: r["n"] for r in con.execute("SELECT service, COUNT(*) n FROM plays GROUP BY service")}
         recent = [dict(r) | {"artists": json.loads(r["artists"])} for r in con.execute("""
-            SELECT p.played_at, p.service, t.title, t.artists FROM plays p
+            SELECT p.played_at, p.service, t.title, t.artists, t.extra FROM plays p
             JOIN tracks t ON t.service=p.service AND t.service_id=p.track_id
             ORDER BY p.played_at DESC LIMIT 15""")]
         week = con.execute("""SELECT t.artists, COUNT(*) n FROM plays p JOIN tracks t ON t.service=p.service AND t.service_id=p.track_id
@@ -673,3 +674,76 @@ def health():
     with db.db() as con:
         last = con.execute("SELECT status, finished FROM sync_runs WHERE kind='sync' AND dry_run=0 ORDER BY id DESC LIMIT 1").fetchone()
     return {"ok": True, "running": running(), "last_sync": dict(last) if last else None}
+
+
+# --- UI extras: cover art for templates, and the screenshot compare pages ----------------------
+def cover(extra) -> str | None:
+    """The picture in a track's `extra` (JSON text or dict), if it is one the page may load."""
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except ValueError:
+            return None
+    img = extra.get("image") if isinstance(extra, dict) else None
+    return img if isinstance(img, str) and img.startswith(("https://", "data:image/")) else None
+
+
+def recent_art(service: str, n: int = 3) -> list[dict]:
+    """The newest liked songs on one side that have a picture (Home's cover stacks)."""
+    with db.db() as con:
+        rows = con.execute("""SELECT t.title, t.extra FROM likes l JOIN tracks t ON t.service=l.service AND t.service_id=l.track_id
+                              WHERE l.service=? AND l.removed_at IS NULL AND t.extra LIKE '%"image"%'
+                              ORDER BY COALESCE(l.liked_at, l.first_seen) DESC LIMIT ?""", (service, n * 2)).fetchall()
+    out = [{"title": r["title"], "image": cover(r["extra"])} for r in rows]
+    return [x for x in out if x["image"]][:n]
+
+
+def track_image(service: str, service_id) -> str | None:
+    if not service_id:
+        return None
+    with db.db() as con:
+        r = con.execute("SELECT extra FROM tracks WHERE service=? AND service_id=?", (service, str(service_id))).fetchone()
+    return cover(r["extra"]) if r else None
+
+
+def playlist_covers() -> dict[str, str]:
+    """'sp:<id>' / 'yt:<id>' -> the picture of the first song with one in the newest snapshot."""
+    out: dict[str, str] = {}
+    with db.db() as con:
+        snaps = con.execute("""SELECT s.service, s.playlist_id, s.items FROM playlist_snapshots s
+                               JOIN (SELECT service, playlist_id, MAX(taken) taken FROM playlist_snapshots GROUP BY service, playlist_id) m
+                               ON m.service=s.service AND m.playlist_id=s.playlist_id AND m.taken=s.taken""").fetchall()
+        for s in snaps:
+            try:
+                ids = [str(i) for i in json.loads(s["items"])[:8]]
+            except (ValueError, TypeError):
+                continue
+            if not ids:
+                continue
+            found = {r["service_id"]: cover(r["extra"]) for r in con.execute(
+                f"SELECT service_id, extra FROM tracks WHERE service=? AND service_id IN ({','.join('?' * len(ids))})",
+                (s["service"], *ids))}
+            img = next((found[i] for i in ids if found.get(i)), None)
+            if img:
+                out[("sp:" if s["service"] == "spotify" else "yt:") + s["playlist_id"]] = img
+    return out
+
+
+env.filters["cover"] = cover
+env.globals.update(recent_art=recent_art, track_image=track_image, playlist_covers=playlist_covers)
+
+COMPARE = HERE / "static_private" / "compare"   # signed-in only: /static/ is public
+
+
+@app.get("/compare", response_class=HTMLResponse)
+def compare_list():
+    names = sorted(p.name for p in COMPARE.glob("*.png")) if COMPARE.is_dir() else []
+    return page("compare.html", names=names, nav="")
+
+
+@app.get("/compare/{name}")
+def compare_image(name: str):
+    path = COMPARE / name
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.png", name) or not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/png", headers={"cache-control": "private, max-age=3600"})

@@ -1,7 +1,7 @@
 {% if is_running %}{% set p = prog or {} %}
-<div class="live" data-live>
-<p class="working"><span class="dot"></span><span><b data-phase>{{ p.phase or 'Syncing now' }}{% if p.dry %} (preview){% endif %}</b><small data-detail>{{ p.detail }}</small></span></p>
-<progress data-bar max="{{ p.total or 1 }}" value="{{ p.done or 0 }}"{% if not p.total %} hidden{% endif %}></progress>
+<div class="live" data-live role="status" aria-live="polite">
+<p class="working"><span class="dot" aria-hidden="true"></span><span><b data-phase>{{ p.phase or 'Syncing now' }}{% if p.dry %} (preview){% endif %}</b><small data-detail>{{ p.detail }}</small></span></p>
+<progress data-bar max="{{ p.total or 1 }}"{% if p.total %} value="{{ p.done or 0 }}"{% endif %} aria-label="Progress"></progress>
 <small class="live-foot"><span data-count>{{ p.count }}</span><span data-eta>{{ p.eta }}</span><span data-route>{{ 'Through your Mac' if p.route == 'mac' else 'Backup route (official API)' }}</span></small>
 </div>
 {% endif %}

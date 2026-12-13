@@ -6,22 +6,22 @@
 <a href="?range=long_term" {% if rng=='long_term' %}aria-current="page"{% endif %}>All time</a></nav></div>
 {% if err %}<p class="note bad">Spotify did not answer: {{ err }}</p>{% endif %}
 <section class="panel"><dl class="tiles first">
-<div><dt><span class="svc sp"></span>Likes</dt><dd>{{ likes.get('spotify','–') }}</dd></div>
-<div><dt><span class="svc yt"></span>Likes</dt><dd>{{ likes.get('ytm','–') }}</dd></div>
-<div><dt>Plays logged</dt><dd>{{ plays.get('spotify',0) + plays.get('ytm',0) }}</dd></div>
+<div><dt><span class="svc sp"></span>Spotify likes</dt><dd>{{ '{:,}'.format(likes.spotify) if likes.get('spotify') is not none else '–' }}</dd></div>
+<div><dt><span class="svc yt"></span>YouTube likes</dt><dd>{{ '{:,}'.format(likes.ytm) if likes.get('ytm') is not none else '–' }}</dd></div>
+<div><dt>Plays logged</dt><dd>{{ '{:,}'.format(plays.get('spotify',0) + plays.get('ytm',0)) }}</dd></div>
 </dl></section>
 <div class="cols">
 <section class="panel"><div class="ph"><h2>Top artists</h2></div>
-{% if top.artists %}<ol class="rank">{% for a in top.artists %}<li>{% if a.image %}<img src="{{ a.image }}" alt="" width="40" height="40" loading="lazy">{% endif %}<span class="grow"><b>{{ a.name }}</b>{% if a.genres %}<small>{{ a.genres|join(', ') }}</small>{% endif %}</span></li>{% endfor %}</ol>
+{% if top.artists %}<ol class="rank">{% for a in top.artists %}<li>{{ art(a.image, a.name, 'round') }}<span class="grow"><b>{{ a.name }}</b>{% if a.genres %}<small>{{ a.genres|join(', ') }}</small>{% endif %}</span></li>{% endfor %}</ol>
 {% else %}<p class="empty">{{ 'Nothing from Spotify for this period yet.' if connected else 'Shows once Spotify is connected.' }}</p>{% endif %}</section>
 <section class="panel"><div class="ph"><h2>Top songs</h2></div>
-{% if top.tracks %}<ol class="rank">{% for t in top.tracks %}<li>{% if t.extra.image %}<img src="{{ t.extra.image }}" alt="" width="40" height="40" loading="lazy">{% endif %}<span class="grow"><b>{{ t.title }}</b><small>{{ t.artists|join(', ') }}</small></span></li>{% endfor %}</ol>
+{% if top.tracks %}<ol class="rank">{% for t in top.tracks %}<li>{{ art(t.extra|cover, t.title) }}<span class="grow"><b>{{ t.title }}</b><small>{{ t.artists|join(', ') }}</small></span></li>{% endfor %}</ol>
 {% else %}<p class="empty">{{ 'Nothing from Spotify for this period yet.' if connected else 'Shows once Spotify is connected.' }}</p>{% endif %}</section>
 <section class="panel"><div class="ph"><h2>This week</h2><span class="r">plays</span></div>
-{% if week_artists %}<ul class="rows">{% for a, n in week_artists %}<li><span class="grow">{{ a }}</span><span class="num">{{ n }}</span></li>{% endfor %}</ul>
+{% if week_artists %}{% set most = week_artists[0][1] %}<ul class="rows compact">{% for a, n in week_artists %}<li><span class="grow">{{ a }}</span><span class="bar"><progress max="{{ most }}" value="{{ n }}" aria-hidden="true"></progress><span class="num">{{ n }}</span></span></li>{% endfor %}</ul>
 {% else %}<p class="empty">Plays are logged every 30 minutes once connected.</p>{% endif %}</section>
 <section class="panel"><div class="ph"><h2>Recently played</h2></div>
-{% if recent %}<ul class="rows">{% for p in recent %}<li><span class="svc {{ 'sp' if p.service=='spotify' else 'yt' }}"></span><span class="grow"><b>{{ p.title }}</b><small>{{ p.artists|join(', ') }}</small></span><small>{{ p.played_at|when }}</small></li>{% endfor %}</ul>
+{% if recent %}<ul class="rows">{% for p in recent %}<li><span class="badge">{{ art(p.extra|cover, p.title, 'sm') }}<span class="svc {{ 'sp' if p.service=='spotify' else 'yt' }}" title="{{ 'Spotify' if p.service=='spotify' else 'YouTube Music' }}"></span></span><span class="grow"><b>{{ p.title }}</b><small>{{ p.artists|join(', ') }}</small></span><small class="when">{{ p.played_at|when }}</small></li>{% endfor %}</ul>
 {% else %}<p class="empty">Nothing logged yet.</p>{% endif %}</section>
 </div>
 {% endblock %}
