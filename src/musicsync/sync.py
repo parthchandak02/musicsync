@@ -151,6 +151,7 @@ def sync_likes(run: Run, sp: Spotify, ytm: YTM):
     run.counts["ytm_likes"] = len(yt_ids)
 
     to_ytm, to_sp = [], []
+    no_rate = set(db.get(run.con, "ytm_no_rate") or [])   # videos whose owner turned likes off
     # YouTube -> Spotify first: Spotify searches are free, and every pair found there saves a
     # YouTube search below. Oldest first, so the other side ends up in roughly the same order.
     for t in reversed(yt_tracks):
@@ -168,7 +169,8 @@ def sync_likes(run: Run, sp: Spotify, ytm: YTM):
             run.count(f"likes_{status}")
             continue
         run.count("likes_matched")
-        if other in yt_ids or _was_removed_like(run.con, "ytm", other) or other in {o for _, o in to_ytm}:
+        if other in yt_ids or other in no_rate or _was_removed_like(run.con, "ytm", other) \
+                or other in {o for _, o in to_ytm}:
             continue
         to_ytm.append((t, other))
 
@@ -311,7 +313,7 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
             db.upsert_track(con, "ytm", t)
 
         sp_set = {t["id"] for t in sp_items}
-        yt_set = {t["id"] for t in yt_items}
+        yt_set = {t["id"] for t in yt_items} | (ytm.present(yid) if yid and hasattr(ytm, "present") else set())
         sp_before = _ever_in(con, "spotify", sid) if sid else set()
         yt_before = _ever_in(con, "ytm", yid) if yid else set()
 

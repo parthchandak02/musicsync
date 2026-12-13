@@ -359,6 +359,7 @@ class YTM:
         self.allow_search = allow_search      # previews never spend 100-unit searches
         self.preview = False                  # set by run_sync for dry runs: no searches at all
         self._items: dict[str, list[dict]] = {}
+        self._raw: dict[str, set[str]] = {}
         self._lists: list[dict] | None = None
         self._index = None
         self._hdr = None
@@ -399,9 +400,16 @@ class YTM:
                 out.append(vid)
         return out
 
+    def present(self, pid) -> set[str]:
+        """Every video id in a playlist as read this run, including deleted or private videos
+        that have no details (adding one of those again only gets 'already exists')."""
+        return self._raw.get(pid, set())
+
     def items(self, pid) -> list[dict]:
         if pid not in self._items:
-            self._items[pid] = self._details(self._playlist_ids(pid))
+            ids = self._playlist_ids(pid)
+            self._raw[pid] = set(ids)
+            self._items[pid] = self._details(ids)
             self._index = None
         return self._items[pid]
 
@@ -526,7 +534,13 @@ class YTM:
     def like(self, video_id):
         if self._free(lambda c: c.rate_song(video_id, "LIKE") or True):
             return
-        self.api.call("POST", "videos/rate", WRITE, {"id": video_id, "rating": "like"})
+        try:
+            self.api.call("POST", "videos/rate", WRITE, {"id": video_id, "rating": "like"})
+        except YTMError as e:
+            if "videoRatingDisabled" in str(e):   # never likeable: don't try (and pay) again
+                skip = set(db.get(self.con, "ytm_no_rate") or [])
+                db.put(self.con, "ytm_no_rate", sorted(skip | {video_id}))
+            raise
 
     def add_many(self, playlist_id, video_ids: list[str]) -> bool:
         """Add songs in batches of 100 with one free request each. False when the free path is
@@ -554,8 +568,12 @@ class YTM:
         return j["id"]
 
     def add_one(self, playlist_id, video_id):
-        self.api.call("POST", "playlistItems", WRITE, {"part": "snippet"},
-                      {"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}})
+        try:
+            self.api.call("POST", "playlistItems", WRITE, {"part": "snippet"},
+                          {"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}})
+        except YTMError as e:
+            if "alreadyExists" not in str(e):   # already in the playlist: that is the goal, so done
+                raise
 
     def history(self):
         c = headers_client(self.con)

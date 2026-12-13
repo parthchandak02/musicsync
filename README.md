@@ -171,10 +171,13 @@ computer at home that is always on, and reach it over a private network such as 
 ```sh
 python3 -c "import secrets; print(secrets.token_urlsafe(36))" > ~/musicsync-relay.token
 chmod 600 ~/musicsync-relay.token
-MUSICSYNC_RELAY_TOKEN_FILE=~/musicsync-relay.token python3 relay/relay.py --host <tailnet-ip> --port 8833
+MUSICSYNC_RELAY_TOKEN_FILE=~/musicsync-relay.token python3 relay/relay.py --host 127.0.0.1 --port 8833
+# on the server, keep an SSH tunnel open to it (for example as a systemd service):
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8833:127.0.0.1:8833 <home-computer>
 ```
 
-Then set `MUSICSYNC_RELAY_URL=http://<tailnet-ip>:8833` and `MUSICSYNC_RELAY_TOKEN` on the server,
+(Binding the relay to a Tailscale address also works when the home computer's firewall allows it.)
+Then set `MUSICSYNC_RELAY_URL=http://127.0.0.1:8833` and `MUSICSYNC_RELAY_TOKEN` on the server,
 and add your browser sign-in in Setup (from a private window, closed afterwards without
 signing out). Searches, likes and playlist changes then go through the relay, paced at about
 one request a second, and the official API takes over when the relay is offline. The relay uses

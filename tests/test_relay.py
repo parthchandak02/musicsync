@@ -326,3 +326,41 @@ def test_preview_with_relay_estimates_minutes_not_days(env, monkeypatch):
     status, s = summary(db, sync.run_sync(True))
     assert status == "ok" and s["ytm_free"] == 1 and s["ytm_days"] == 0 and s["ytm_minutes"] >= 1
     assert any("home relay" in n for n in s["notes"])
+
+
+# --- 'already exists' and unlikeable videos (Dec 13 run: 15 x 409, 1 x videoRatingDisabled) -----
+def test_already_in_playlist_counts_as_done_and_cant_rate_is_remembered(env, monkeypatch):
+    db, relay, ytm, _ = env
+    monkeypatch.setattr(relay, "URL", "")
+    with db.db() as con:
+        y = ytm.YTM(con)
+
+        def call(method, path, *a, **kw):
+            if path == "playlistItems":
+                raise ytm.YTMError("YouTube API 409 alreadyExists: Requested entity already exists")
+            raise ytm.YTMError("YouTube API 403 videoRatingDisabled: ratings disabled")
+        monkeypatch.setattr(y.api, "call", call)
+        y.add_one("PL1", "v1")                      # no error: it is already there
+        with pytest.raises(ytm.YTMError):
+            y.like("v9")
+        assert db.get(con, "ytm_no_rate") == ["v9"]
+
+
+def test_sync_skips_videos_already_in_the_playlist_and_unlikeable_ones(env, monkeypatch):
+    db, relay, ytm, sync = env
+
+    class RawYt(Yt):
+        def present(self, pid):
+            return {"v0"} if pid == "y1" else set()   # in the playlist, but deleted/private: no details
+    ss = [T(f"s{i}", f"Song {i}") for i in range(2)]
+    sp = Sp(liked=[T("s5", "Liked")], lists={"p1": {"name": "Mix", "items": list(ss)}}, catalog=ss)
+    yt = RawYt(lists={"y1": {"name": "Mix", "items": []}}, catalog=[T(f"v{i}", f"Song {i}") for i in range(2)])
+    with db.db() as con:
+        me(db, con)
+        link(con, "p1", "y1", "Mix")
+        for i in range(2):
+            cache(con, "spotify", f"s{i}", f"v{i}")
+        cache(con, "spotify", "s5", "v5")
+        db.put(con, "ytm_no_rate", ["v5"])
+        one_pass(sync, con, sp, yt)
+    assert yt.adds("y1") == ["v1"] and yt.likes_done() == []
