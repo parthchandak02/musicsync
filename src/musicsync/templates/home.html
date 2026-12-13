@@ -35,7 +35,6 @@
 {% endif %}
 {% include "_waiting.html" %}
 {% if st.relay %}<section class="panel"><div class="ph"><h2>Fast sync</h2><a class="btn small" href="/setup#browser">Setup</a></div>
-{% if not st.headers %}<div class="pb"><small>Add your browser sign-in to sync with no daily limit.</small></div>{% endif %}
 {% include "_relay.html" %}</section>{% endif %}
 {% if runs %}
 <section class="panel"><div class="ph"><h2>Runs</h2></div>

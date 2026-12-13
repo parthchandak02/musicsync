@@ -122,17 +122,25 @@
 {% endif %}
 </section>
 
-<!-- ============================== browser sign-in (fast path) ============================== -->
+<!-- ============================== fast path: home relay / browser headers ============================== -->
+{% if st.relay %}
+<section class="panel" id="browser">
+<div class="ph"><h2><span class="svc yt"></span>Fast sync</h2>
+{% if st.relay.signin == 'signed_in' %}<span class="tag ok">{{ icon('check') }}On</span>{% else %}<span class="tag">Recommended</span>{% endif %}</div>
+<div class="pb"><small>No daily limit: YouTube Music searches and changes go through your Mac, signed in there. The official API stays as the backup.</small>
+{% include "_relay.html" %}
+{% if st.relay.signin == 'signing_in' %}<small>Sign in to YouTube Music in that window. It closes by itself when done.</small>{% endif %}
+</div>
+</section>
+{% else %}
 <section class="panel" id="browser">
 <div class="ph"><h2><span class="svc yt"></span>Browser sign-in</h2>
-{% if st.headers and st.headers_check and st.headers_check.ok %}<span class="tag ok">{{ icon('check') }}On</span>{% elif st.headers %}<span class="tag bad">Needs attention</span>{% elif st.relay %}<span class="tag">Recommended</span>{% else %}<span class="tag">Optional</span>{% endif %}</div>
-<div class="pb">{% if st.relay %}<small>Syncs with no daily limit: searches and changes go through your home relay. Also adds what you play to Stats. The official API stays as the backup.</small>
-{% else %}<small>Adds what you play on YouTube Music to Stats.</small>{% endif %}
+{% if st.headers and st.headers_check and st.headers_check.ok %}<span class="tag ok">{{ icon('check') }}On</span>{% elif st.headers %}<span class="tag bad">Needs attention</span>{% else %}<span class="tag">Optional</span>{% endif %}</div>
+<div class="pb"><small>Adds what you play on YouTube Music to Stats.</small>
 {% if st.headers and st.headers_check and not st.headers_check.ok %}<p class="note bad">{{ 'Signed out: paste a fresh sign-in.' if st.headers_check.expired else st.headers_check.error }}</p>{% endif %}
-{% include "_relay.html" %}
 {% if st.headers %}<div class="actions"><form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="headers"><button class="btn danger">{{ icon('x') }}Remove sign-in</button></form></div>{% endif %}
 </div>
-<details class="pb"{% if st.relay and not st.headers %} open{% endif %}><summary class="btn small">{{ icon('key') }}{{ 'Replace sign-in' if st.headers else 'Add browser sign-in' }}</summary>
+<details class="pb"><summary class="btn small">{{ icon('key') }}{{ 'Replace sign-in' if st.headers else 'Add browser sign-in' }}</summary>
 <ol class="steps">
 <li><div class="body"><span class="t">Open a private window</span>
 <small>On a computer, Chrome or Edge (Incognito) or Firefox (Private). Sign in to YouTube Music there.</small>
@@ -150,6 +158,7 @@
 <small>Close it without signing out. Signing out ends this sign-in too.</small></div></li>
 </ol></details>
 </section>
+{% endif %}
 </div>
 
 {% if st.spotify_app or st.ytm_app %}

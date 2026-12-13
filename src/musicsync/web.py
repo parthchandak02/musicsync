@@ -564,6 +564,18 @@ def ytm_check():
     return RedirectResponse("/setup", status_code=303)
 
 
+@app.post("/setup/relay-signin")
+def relay_signin():
+    """Open the YouTube Music sign-in window on the relay computer's screen."""
+    if not relay.configured():
+        raise HTTPException(404)
+    with db.db() as con:
+        res = relay.start_signin(con)
+    if not res.get("ok"):
+        return back_with(f"Could not open the sign-in window: {res.get('error', 'relay offline')}"[:200])
+    return RedirectResponse("/setup#browser", status_code=303)
+
+
 @app.post("/setup/ytm-headers")
 def ytm_headers(headers: str = Form(...)):
     """Optional extra (listening history). Kept only when YouTube Music accepts them."""

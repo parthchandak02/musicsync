@@ -56,8 +56,8 @@ def fake_relay(monkeypatch, relay, handler):
 
 
 def headers(db, con, ok=True):
-    db.put(con, "ytm_headers", {"cookie": COOKIE, "x-goog-authuser": "0", "origin": "https://music.youtube.com"})
-    db.put(con, "ytm_headers_check", {"ok": ok, "error": None, "at": time.time()})
+    """The relay reports it is signed in (or not)."""
+    db.put(con, "ytm_relay", {"online": True, "signin": "signed_in" if ok else "needs_signin"})
     con.commit()
 
 
@@ -100,72 +100,153 @@ def test_relay_server_needs_the_token_and_never_logs(monkeypatch):
         srv.shutdown()
 
 
-# --- cookies -----------------------------------------------------------------------------------
-def test_refreshed_cookies_are_merged_and_deletions_ignored(env):
-    db, relay, _, _ = env
-    with db.db() as con:
-        headers(db, con)
-        assert relay.merge_cookies(con, ["SIDCC=new; Domain=.youtube.com; Path=/; Secure",
-                                         "__Secure-1PSIDTS=ts1; Domain=.youtube.com; Path=/",
-                                         "LOGIN_INFO=; Domain=.youtube.com; Max-Age=0",
-                                         "NID=g; Domain=.google.com",
-                                         "__Host-GAPS=x; Path=/; Secure"])
-        c = relay.parse_cookie(db.get(con, "ytm_headers")["cookie"])
-    assert c["SIDCC"] == "new" and c["__Secure-1PSIDTS"] == "ts1"
-    assert c["LOGIN_INFO"] == "li"             # a deletion never wipes the sign-in
-    assert "NID" not in c and "__Host-GAPS" not in c
+# --- the relay keeps the sign-in (cookies never reach the server) ------------------------------
+JAR = [{"name": "LOGIN_INFO", "value": "li", "domain": ".youtube.com", "path": "/", "secure": True},
+       {"name": "__Secure-3PAPISID", "value": "sid", "domain": ".youtube.com", "path": "/", "secure": True},
+       {"name": "SIDCC", "value": "old", "domain": ".youtube.com", "path": "/", "secure": True},
+       {"name": "NID", "value": "g", "domain": ".google.com", "path": "/"}]
 
 
-def test_adapter_sends_the_current_stored_cookie_and_saves_new_ones(env, monkeypatch):
+@pytest.fixture
+def srv(tmp_path, monkeypatch):
+    m = _relay_module()
+    monkeypatch.setattr(m, "HOME", tmp_path)
+    monkeypatch.setattr(m, "SESSION", tmp_path / "session.json")
+    monkeypatch.setattr(m, "PROFILE", tmp_path / "profile")
+    return m
+
+
+def test_relay_session_file_is_private_and_holds_only_what_it_was_given(srv):
+    srv.save_jar(JAR)
+    assert oct((srv.SESSION).stat().st_mode & 0o777) == "0o600"
+    assert srv.signed_in(srv.load_jar())
+    assert srv.cookie_header(srv.load_jar(), "music.youtube.com") == "LOGIN_INFO=li; __Secure-3PAPISID=sid; SIDCC=old; SOCS=CAI"
+    h = srv.sapisidhash(JAR, "https://music.youtube.com")
+    ts, digest = h.removeprefix("SAPISIDHASH ").split("_")
+    import hashlib
+    assert digest == hashlib.sha1(f"{ts} sid https://music.youtube.com".encode()).hexdigest()
+
+
+def test_relay_merges_refreshed_cookies_and_ignores_deletions(srv):
+    srv.save_jar(JAR)
+    assert srv.merge_set_cookies(["SIDCC=new; Domain=.youtube.com; Path=/; Secure",
+                                  "__Secure-1PSIDTS=ts1; Domain=.youtube.com",
+                                  "LOGIN_INFO=; Domain=.youtube.com; Max-Age=0",
+                                  "NID=x; Domain=.google.com"])
+    c = {x["name"]: x["value"] for x in srv.load_jar()}
+    assert c["SIDCC"] == "new" and c["__Secure-1PSIDTS"] == "ts1" and c["LOGIN_INFO"] == "li" and c["NID"] == "g"
+
+
+class _Resp:
+    def __init__(self, status, headers=(), body=b"{}"):
+        self.status, self.reason, self._h, self._b = status, "OK", list(headers), body
+
+    def read(self, n=None):
+        return self._b
+
+    def getheaders(self):
+        return self._h
+
+
+def _fake_https(srv, monkeypatch, resp):
+    sent = []
+
+    class Conn:
+        def __init__(self, host, timeout=None):
+            self.host = host
+
+        def request(self, method, path, body=None, headers=None):
+            sent.append((self.host, method, path, dict(headers)))
+
+        def getresponse(self):
+            return resp
+
+        def close(self):
+            pass
+    monkeypatch.setattr(srv.http.client, "HTTPSConnection", Conn)
+    monkeypatch.setattr(srv, "GAP", (0, 0))
+    return sent
+
+
+def test_signed_in_requests_get_cookies_and_hash_on_the_relay_and_set_cookie_stays_there(srv, monkeypatch):
+    srv.save_jar(JAR)
+    sent = _fake_https(srv, monkeypatch, _Resp(200, [("Set-Cookie", "SIDCC=fresh; Domain=.youtube.com"),
+                                                     ("Content-Type", "application/json")]))
+    res = srv.forward({"url": "https://music.youtube.com/youtubei/v1/browse", "method": "POST", "auth": True,
+                       "headers": {"cookie": "__Secure-3PAPISID=relay", "authorization": "SAPISIDHASH relay",
+                                   "origin": "https://music.youtube.com"}})
+    h = sent[0][3]
+    assert "LOGIN_INFO=li" in h["Cookie"] and "relay" not in h["Cookie"]
+    assert h["Authorization"].startswith("SAPISIDHASH ") and "relay" not in h["Authorization"]
+    assert not any(k.lower() == "set-cookie" for k, _ in res["headers"])          # never sent to the server
+    assert {x["name"]: x["value"] for x in srv.load_jar()}["SIDCC"] == "fresh"
+
+
+def test_signed_in_request_without_a_sign_in_says_so(srv, monkeypatch):
+    sent = _fake_https(srv, monkeypatch, _Resp(200))
+    assert srv.forward({"url": "https://music.youtube.com/x", "auth": True})["error"] == "needs_signin"
+    assert sent == []
+
+
+def test_relay_notices_google_signing_it_out(srv, monkeypatch):
+    srv.save_jar(JAR)
+    _fake_https(srv, monkeypatch, _Resp(401))
+    srv.state["signin"] = "signed_in"
+    srv.rotate()
+    assert srv.state["signin"] == "needs_signin"
+
+
+def test_signin_opens_chrome_with_the_relays_own_profile(srv, monkeypatch):
+    calls = []
+    monkeypatch.setattr(srv.subprocess, "run", lambda args, **kw: calls.append(args))
+    monkeypatch.setattr(srv, "_watch_signin", lambda: srv._chrome_lock.release())
+    srv.state["signin"] = "needs_signin"
+    assert srv.signin()["ok"]
+    args = calls[0]
+    assert args[:3] == ["open", "-na", "Google Chrome"]
+    assert f"--user-data-dir={srv.PROFILE}" in args and "--use-mock-keychain" in args
+    assert args[-1].startswith("https://accounts.google.com/")
+    assert oct(srv.PROFILE.stat().st_mode & 0o777) == "0o700"
+
+
+# --- the server side -----------------------------------------------------------------------------
+def test_adapter_marks_signed_in_requests_and_never_sends_cookies(env, monkeypatch):
     db, relay, _, _ = env
-    seen = fake_relay(monkeypatch, relay, lambda f: (200, [["Set-Cookie", "SIDCC=fresh; Domain=.youtube.com"],
-                                                           ["Content-Type", "application/json"]], b'{"ok": 1}'))
-    with db.db() as con:
-        headers(db, con)
-        s = relay.session(con, signed_in=True)
-        r = s.post("https://music.youtube.com/youtubei/v1/browse", json={"a": 1}, headers={"Cookie": "stale=1"})
-        assert r.json() == {"ok": 1}
-        sent = seen[0]["headers"]
-        assert "stale=1" not in json.dumps(sent) and "LOGIN_INFO=li" in sent["Cookie"]
-        assert relay.parse_cookie(db.get(con, "ytm_headers")["cookie"])["SIDCC"] == "fresh"
-        s.post("https://music.youtube.com/youtubei/v1/browse", json={})
-        assert "SIDCC=fresh" in seen[1]["headers"]["Cookie"]
+    seen = fake_relay(monkeypatch, relay, lambda f: (200, [["Content-Type", "application/json"]], b'{"ok": 1}'))
+    s = relay.session(signed_in=True)
+    assert s.post("https://music.youtube.com/youtubei/v1/browse", json={"a": 1}).json() == {"ok": 1}
+    assert seen[0]["auth"] is True
+    s2 = relay.session()
+    s2.post("https://music.youtube.com/youtubei/v1/search", json={})
+    assert seen[1]["auth"] is False
 
 
 def test_adapter_raises_blocked_and_signed_out(env, monkeypatch):
     db, relay, _, _ = env
     answers = [(403, [], b"unusual traffic", True), (401, [], b"{}")]
     fake_relay(monkeypatch, relay, lambda f: answers.pop(0))
-    with db.db() as con:
-        headers(db, con)
-        s = relay.session(con, signed_in=True)
-        with pytest.raises(relay.Blocked):
-            s.post("https://music.youtube.com/youtubei/v1/search", json={})
-        with pytest.raises(relay.SignedOut):
-            s.post("https://music.youtube.com/youtubei/v1/browse", json={})
+    s = relay.session(signed_in=True)
+    with pytest.raises(relay.Blocked):
+        s.post("https://music.youtube.com/youtubei/v1/search", json={})
+    with pytest.raises(relay.SignedOut):
+        s.post("https://music.youtube.com/youtubei/v1/browse", json={})
 
 
-def test_keepalive_rotates_and_flags_an_expired_sign_in(env, monkeypatch):
+def test_keepalive_saves_the_relays_sign_in_state(env, monkeypatch):
     db, relay, ytm, _ = env
-    answers = [(200, [["Set-Cookie", "__Secure-3PSIDTS=r1; Domain=.youtube.com"]], b""), (401, [], b"")]
-    seen = fake_relay(monkeypatch, relay, lambda f: answers.pop(0))
-    with db.db() as con:
-        headers(db, con)
-        st = relay.keepalive(con)
-        assert st["online"] and st["keepalive_at"] and not st["keepalive_error"]
-        assert seen[0]["url"] == relay.ROTATE_URL and seen[0]["method"] == "POST"
-        assert relay.parse_cookie(db.get(con, "ytm_headers")["cookie"])["__Secure-3PSIDTS"] == "r1"
-        st = relay.keepalive(con)
-        assert "expired" in st["keepalive_error"]
-        assert db.get(con, "ytm_headers_check")["expired"] and not ytm.headers_ok(con)
+    real = httpx.Client
 
-
-def test_keepalive_without_sign_in_only_checks_health(env, monkeypatch):
-    db, relay, _, _ = env
-    seen = fake_relay(monkeypatch, relay, lambda f: (200, [], b""))
+    def transport(req):
+        if req.url.path == "/keepalive":
+            return httpx.Response(200, json={"ok": True, "signin": "signed_in", "rotated_at": 123, "last": 100})
+        return httpx.Response(200, json={"ok": True, "signin": "signing_in"})
+    monkeypatch.setattr(relay, "_http", lambda: real(base_url="http://relay.test", transport=httpx.MockTransport(transport)))
     with db.db() as con:
         st = relay.keepalive(con)
-    assert st["online"] and seen == []
+        assert st["online"] and st["signin"] == "signed_in" and st["keepalive_at"] == 123
+        assert relay.signed_in(con)
+        relay.start_signin(con)
+        assert db.get(con, "ytm_relay")["signin"] == "signing_in"
 
 
 # --- free writes in YTM ------------------------------------------------------------------------
@@ -237,11 +318,11 @@ def test_expired_sign_in_flags_setup_and_falls_back(env, monkeypatch):
     with db.db() as con:
         y, api = yt_with(env, monkeypatch, inner, con)
         assert y.add_many("PL1", ["a", "b"]) is False
-        assert db.get(con, "ytm_headers_check")["expired"]
-        assert "paste it again" in y.notes[0]
+        assert db.get(con, "ytm_relay")["signin"] == "needs_signin"
+        assert "signing in again" in y.notes[0]
 
 
-def test_no_free_writes_without_relay_or_with_a_failed_check(env, monkeypatch):
+def test_no_free_writes_without_relay_or_relay_sign_in(env, monkeypatch):
     db, relay, ytm, _ = env
     with db.db() as con:
         headers(db, con, ok=False)

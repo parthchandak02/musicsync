@@ -15,7 +15,8 @@ def main(argv=None) -> int:
     y.add_argument("--dry-run", action="store_true", help="only record what would change")
     y.add_argument("--force", action="store_true", help="run even before the first sync was started from the page")
     sub.add_parser("plays", help="log recently played songs")
-    sub.add_parser("relay", help="check the home relay and keep the browser sign-in fresh (every 10 minutes)")
+    r = sub.add_parser("relay", help="check the home relay and keep its sign-in fresh (every 10 minutes)")
+    r.add_argument("--signin", action="store_true", help="open the sign-in window on the relay computer")
     b = sub.add_parser("backup", help="copy the database to the backup folder")
     b.add_argument("--keep", type=int, default=14)
     a = p.parse_args(argv)
@@ -44,9 +45,11 @@ def main(argv=None) -> int:
             print("no relay configured")
             return 0
         with db.db() as con:
+            if a.signin:
+                print(relay.start_signin(con))
+                return 0
             st = relay.keepalive(con)
-        print("online" if st.get("online") else f"offline: {st.get('error')}",
-              f"keepalive: {st.get('keepalive_error') or ('ok' if st.get('keepalive_at') else 'no sign-in')}")
+        print("online" if st.get("online") else f"offline: {st.get('error')}", f"sign-in: {st.get('signin')}")
     elif a.cmd == "backup":
         print(jobs.backup(keep=a.keep))
     return 0

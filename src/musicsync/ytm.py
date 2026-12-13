@@ -275,15 +275,16 @@ def save_browser_headers(con, headers_raw: str) -> None:
 
 
 def headers_client(con):
-    """ytmusicapi signed in with the browser headers; through the home relay when one is set."""
-    h = db.get(con, "ytm_headers")
-    if not h:
-        return None
+    """ytmusicapi signed in: through the home relay's sign-in when there is one, else with
+    browser headers pasted in Setup (used from this server directly)."""
     from ytmusicapi import YTMusic
 
     from . import relay
-    if relay.configured():
-        return YTMusic(auth=h, requests_session=relay.session(con, signed_in=True))
+    if relay.configured() and relay.signed_in(con):
+        return YTMusic(auth=dict(relay.RELAY_AUTH), requests_session=relay.session(signed_in=True))
+    h = db.get(con, "ytm_headers")
+    if not h:
+        return None
     return YTMusic(auth=h)
 
 
@@ -293,13 +294,16 @@ def headers_ok(con) -> bool:
 
 
 def search_client(con):
-    """Free YouTube Music search: signed in if possible, else signed out through the relay."""
+    """Free YouTube Music search: signed in through the relay if possible, else signed out
+    through the relay, else with pasted headers."""
     from . import relay
-    if headers_ok(con):
-        return headers_client(con)
     if relay.configured():
+        if relay.signed_in(con):
+            return headers_client(con)
         from ytmusicapi import YTMusic
         return YTMusic(requests_session=relay.session())
+    if headers_ok(con):
+        return headers_client(con)
     return None
 
 
@@ -496,7 +500,7 @@ class YTM:
         from . import relay
         if not self._inner_tried:
             self._inner_tried = True
-            if relay.configured() and headers_ok(self.con):
+            if relay.configured() and relay.signed_in(self.con):
                 try:
                     self._inner = headers_client(self.con)
                 except Exception as e:  # noqa: BLE001
@@ -508,7 +512,7 @@ class YTM:
         from . import relay
         if isinstance(e, relay.SignedOut):
             relay.mark_signed_out(self.con, str(e))
-            msg = "YouTube Music browser sign-in expired; paste it again in Setup. Using the official API meanwhile."
+            msg = "YouTube Music needs signing in again on your Mac (Setup › Sign in). Using the official API meanwhile."
         elif isinstance(e, relay.Blocked):
             msg = "YouTube asked the home relay to slow down; the rest goes through the official API."
         elif isinstance(e, relay.RelayError):
