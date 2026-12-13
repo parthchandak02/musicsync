@@ -16,7 +16,7 @@ from .spotify import RateLimited, Spotify
 from . import ytm as ytm_mod
 from .ytm import YTM, QuotaOut, SearchSkipped, YTMError
 
-MAX_SEARCHES = 500     # new song lookups per run (Spotify search is slow on purpose); the rest continue tomorrow
+MAX_SEARCHES = 1000    # new Spotify lookups per run; Spotify's own daily quota (about 575) usually stops it first
 MAX_WRITES = 1500      # safety cap on changes per run
 MAX_WRITES_FREE = 6000  # the same cap when YouTube writes go through the home relay (no quota)
 
@@ -76,6 +76,10 @@ def _match(run: Run, from_service, src, sp, ytm):
     stale_none = c and c["status"] == "none" and db.now() - c["updated"] > matching.RETRY_NONE
     if (not c or stale_none) and not matching.known_pair(run.con, from_service, src["id"]):
         if from_service == "ytm":   # Spotify searches: capped per run (YouTube's are capped by the quota)
+            hit, _ = matching.find_local(run.con, src, sp)   # a Spotify song we already know: no search
+            if hit:
+                run.con.commit()
+                return hit, "ok"
             if run.searches >= MAX_SEARCHES or run.spotify_paused:
                 run.later.add(src["id"])
                 return None, "later"    # not cached: looked up on a later run

@@ -6,6 +6,7 @@ new playlists through POST /me/playlists, search limit max 10."""
 from __future__ import annotations
 
 import base64
+import json
 import time
 from urllib.parse import urlencode
 
@@ -32,7 +33,11 @@ class RateLimited(SpotifyError):
         self.wait = wait
 
 
-SEARCH_GAP = 1.5   # seconds between searches; faster bursts got a 24-hour search ban
+SEARCH_GAP = 1.5   # seconds between searches
+# Development Mode apps get a search quota shared by every app of the developer account. Measured
+# Dec 2026: about 575 searches, then 429 reason=QUOTA_EXCEEDED with Retry-After running to 24 hours
+# after the first search of that window (no extra penalty). Used for the estimate on Home.
+SEARCHES_PER_DAY = 575
 
 
 def creds(con):
@@ -137,6 +142,23 @@ class Spotify:
 
     def top(self, kind: str, time_range: str, limit=50):
         return self.get(f"/me/top/{kind}", time_range=time_range, limit=limit).get("items", [])
+
+    def local_candidates(self, src: dict) -> list[dict]:
+        """Spotify songs already known here (your library, playlists, earlier search results) that
+        share an artist or the title with src. Free: no search."""
+        from . import matching
+        if getattr(self, "_index", None) is None:
+            self._index = {}
+            for r in self.con.execute("SELECT service_id, title, artists, duration_ms FROM tracks WHERE service='spotify'"):
+                t = {"id": r["service_id"], "title": r["title"] or "", "duration_ms": r["duration_ms"],
+                     "artists": json.loads(r["artists"]) if isinstance(r["artists"], str) else (r["artists"] or [])}
+                for k in list(matching._artists(t["artists"])) + [matching.clean(t["title"])]:
+                    if k:
+                        self._index.setdefault(k, {})[t["id"]] = t
+        cands = {}
+        for k in list(matching._artists(src["artists"])) + [matching.clean(src["title"])]:
+            cands.update(self._index.get(k, {}))
+        return list(cands.values())
 
     def search_tracks(self, q: str, limit=10):
         until = db.get(self.con, "spotify_search_wait") or 0

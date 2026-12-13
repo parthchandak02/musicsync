@@ -115,6 +115,8 @@ Command line (inside the container: `docker compose exec musicsync musicsync ...
 ```
 musicsync sync [--dry-run]   sync now (or only list what would change)
 musicsync plays              log recently played songs
+musicsync catchup            sync now if songs wait for Spotify and its search quota reopened
+                             (run it every 30 minutes, e.g. from a timer; the built-in schedule does)
 musicsync backup             copy the database to the backup folder (keeps 14)
 ```
 
@@ -155,11 +157,16 @@ To move to a new server, copy the data folder and `.env`.
 ## How matching works
 
 Each song is looked up on the other service and scored on title (ignoring "Remastered", "feat." and
-the like), artists and length. Spotify songs are compared with your own YouTube Music library first
-and only searched on YouTube when they are not in it. A score of 0.82 or more is added; 0.6 to 0.82
-goes to Review; lower is skipped and searched again after 30 days. Up to 1,500 new songs are looked
-up per run (fewer on the YouTube side, within the daily quota), so a big library catches up over a
-few days. Results are remembered, so each song is searched once.
+the like), artists and length. Songs are first compared with what is already known from the other
+side (your library, playlists and earlier search results) and only searched when not found there.
+A score of 0.82 or more is added; 0.6 to 0.82 goes to Review; lower is skipped and searched again
+after 30 days. Results are remembered, so each song is searched once.
+
+Spotify gives personal (Development Mode) apps a search quota shared by all apps of your developer
+account: about 575 searches, then a pause until 24 hours after the first one (a 429 with reason
+`QUOTA_EXCEEDED`). musicsync stops at that answer, shows on Home how many songs are left and when
+they will be done, and `musicsync catchup` starts a sync as soon as the quota reopens. Only
+Spotify's Extended Quota Mode (for organisations) lifts it.
 
 ## How sync works
 

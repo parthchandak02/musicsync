@@ -186,7 +186,7 @@ def test_home_run_row_mentions_spotify_paused(app):
         m.db.put(con, "spotify_search_wait", time.time() + 20 * 3600)
     add_run(m.db, summary={"spotify_likes": 100, "ytm_likes": 50, "likes_later": 12, "notes": ["Spotify paused searches for about 20 hours; those songs are looked up on a later run."]})
     page_text = text(c.get("/").text)
-    assert "Spotify search is paused" in page_text and "12" in page_text, page_text
+    assert "Spotify: 12 songs left to find" in page_text and "next batch" in page_text, page_text
 
 
 def test_home_after_quota_ran_out_while_reading_says_it_waits(app):

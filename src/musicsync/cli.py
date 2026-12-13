@@ -1,4 +1,4 @@
-"""musicsync serve | sync [--dry-run] [--force] | plays | backup"""
+"""musicsync serve | sync [--dry-run] [--force] | plays | catchup | relay | backup"""
 from __future__ import annotations
 
 import argparse
@@ -15,6 +15,7 @@ def main(argv=None) -> int:
     y.add_argument("--dry-run", action="store_true", help="only record what would change")
     y.add_argument("--force", action="store_true", help="run even before the first sync was started from the page")
     sub.add_parser("plays", help="log recently played songs")
+    sub.add_parser("catchup", help="sync now if songs wait for Spotify and its search quota is open again (every 30 minutes)")
     r = sub.add_parser("relay", help="check the home relay and keep its sign-in fresh (every 10 minutes)")
     r.add_argument("--signin", action="store_true", help="open the sign-in window on the relay computer")
     b = sub.add_parser("backup", help="copy the database to the backup folder")
@@ -39,6 +40,8 @@ def main(argv=None) -> int:
             print(jobs.scheduled_sync(force=a.force))
     elif a.cmd == "plays":
         print(jobs.scheduled_plays())
+    elif a.cmd == "catchup":
+        print(jobs.scheduled_catchup())
     elif a.cmd == "relay":
         from . import db, relay
         if not relay.configured():

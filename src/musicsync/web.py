@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import secrets
 import threading
 import time
@@ -45,7 +46,8 @@ def when(ts):
         return "–"
     d = datetime.fromtimestamp(ts, TZ)
     today = datetime.now(TZ).date()
-    day = "Today" if d.date() == today else "Yesterday" if (today - d.date()).days == 1 else d.strftime("%-d %b")
+    gap = (d.date() - today).days
+    day = "Today" if gap == 0 else "Yesterday" if gap == -1 else "Tomorrow" if gap == 1 else d.strftime("%-d %b")
     return f"{day}, {d.strftime('%-I:%M %p')} {d.tzname()}"
 
 
@@ -304,11 +306,19 @@ def waiting(con) -> list[dict]:
                         "sub": "About 60 a day, within YouTube’s allowance"})
     wait = db.get(con, "spotify_search_wait") or 0
     later = s.get("spotify_to_search", s.get("likes_later", 0) + s.get("playlist_later", 0))
-    if wait > time.time():
-        out.append({"kind": "sp", "text": "Spotify search is paused" + (f": {later:,} songs wait" if later else ""),
-                    "sub": f"Spotify asked us to wait, until {when(wait)}"})
-    elif later:
-        out.append({"kind": "sp", "text": f"{later:,} YouTube songs still to find on Spotify", "sub": "500 per run"})
+    if later:
+        per_day = spotify.SEARCHES_PER_DAY
+        first = max(time.time(), wait)
+        if time.time() - (db.get(con, "catchup_checked_at") or 0) < 3600:   # catch-up check is on: soon after
+            start = first
+        else:   # only the daily run
+            start = jobs.next_sync_at(datetime.fromtimestamp(first, TZ)).timestamp()
+        done = datetime.fromtimestamp(start + (math.ceil(later / per_day) - 1) * 86400, TZ)
+        out.append({"kind": "sp", "text": f"Spotify: {later:,} songs left to find",
+                    "sub": f"About {per_day} a day (Spotify’s limit) · next batch {when(start)} · "
+                           f"done by {done.strftime('%a %-d %b')}"})
+    elif wait > time.time():
+        out.append({"kind": "sp", "text": "Spotify search is paused", "sub": f"Until {when(wait)}"})
     if out and not mac:   # the official API is in use: its daily allowance is what paces YouTube Music
         out.append({"kind": "", "text": f"Backup route: YouTube allowance today {q['used']:,} of {ytm.STOP_AT:,} used",
                     "sub": "Your Mac isn’t reachable or signed in, so the official route is used · resets at midnight Pacific"})

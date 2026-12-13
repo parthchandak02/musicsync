@@ -55,6 +55,40 @@ def scheduled_plays() -> str:
     return f"run {sync.poll_plays()} done"
 
 
+def scheduled_catchup() -> str:
+    with db.db() as con:
+        db.put(con, "catchup_checked_at", time.time())   # Home's estimate knows the check is running
+    why = catchup_due()
+    if not why:
+        return "nothing to catch up"
+    rid = run_locked(sync.run_sync, False)
+    return f"catch-up sync ({why}): " + ("another sync is running" if rid is None else f"run {rid} done")
+
+
+CATCHUP_GAP = 3 * 3600   # at most one catch-up sync this often
+
+
+def catchup_due(now: float | None = None) -> str | None:
+    """Songs wait for a Spotify lookup and Spotify's search quota is open again: sync now instead of
+    waiting for the daily run (checked every 30 minutes)."""
+    now = now or time.time()
+    with db.db() as con:
+        if not all(connected(con)) or not first_sync_done(con):
+            return None
+        if (db.get(con, "spotify_search_wait") or 0) > now:
+            return None
+        last = con.execute("SELECT started, status, summary FROM sync_runs WHERE kind='sync' AND dry_run=0 "
+                           "ORDER BY id DESC LIMIT 1").fetchone()
+        if not last or last["status"] == "running" or now - last["started"] < CATCHUP_GAP:
+            return None
+        import json
+        left = json.loads(last["summary"] or "{}").get("spotify_to_search", 0)
+        nxt = next_sync_at(datetime.now(config.TZ)).timestamp()
+        if not left or nxt - now < CATCHUP_GAP:   # the daily run is close anyway
+            return None
+        return f"{left} songs wait for Spotify"
+
+
 def backup(dest=None, keep=14):
     import os
     import sqlite3
@@ -104,6 +138,7 @@ def _loop():
             if time.time() >= next_plays:
                 next_plays = time.time() + 30 * 60
                 log.info("plays: %s", scheduled_plays())
+                log.info("catch-up: %s", scheduled_catchup())
             if datetime.now(config.TZ) >= next_sync:
                 next_sync = next_sync_at(datetime.now(config.TZ) + timedelta(minutes=1))
                 with db.db() as con:

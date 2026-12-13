@@ -9,3 +9,4 @@ ux-out/
 !.env.example
 secret.key
 backups/
+.claude/

@@ -119,6 +119,16 @@ def save(con, from_service, src_id, best, conf, status, cands, method="search"):
          json.dumps([{**c, "score": s} for c, s in cands[:5]]), db.now()))
 
 
+def find_local(con, src: dict, sp):
+    """A YouTube Music song matched against Spotify songs already known here, without a search.
+    Returns (spotify_id or None, scored local candidates)."""
+    local = sorted(((c, score(src, c)) for c in getattr(sp, "local_candidates", lambda s: [])(src)), key=lambda x: -x[1])
+    if local and local[0][1] >= AUTO:
+        save(con, "ytm", src["id"], local[0][0], local[0][1], "ok", local, method="library")
+        return local[0][0]["id"], local
+    return None, local
+
+
 def find(con, from_service: str, src: dict, sp, ytm):
     """Return (other_id or None, status). Uses the cache; searches the other service if needed."""
     c = cached(con, from_service, src["id"])
@@ -142,11 +152,17 @@ def find(con, from_service: str, src: dict, sp, ytm):
         cands += [c for c, _ in local[:5]]
         cands += ytm.search_songs(f"{src['title']} {artist}", limit=10)  # may raise QuotaOut: caller retries tomorrow
     else:
+        # songs Spotify already gave us (your library, playlists, earlier searches) first: free
+        hit, local = find_local(con, src, sp)
+        if hit:
+            return hit, "ok"
+        cands += [c for c, _ in local[:5]]
         if src.get("isrc"):
             cands += sp.search_tracks(f"isrc:{src['isrc']}", limit=5)
         t = clean(src["title"]).replace('"', "")
-        cands += sp.search_tracks(f'track:"{t}" artist:"{artist}"' if artist else f'track:"{t}"', limit=10)
-        if not cands:
+        found = sp.search_tracks(f'track:"{t}" artist:"{artist}"' if artist else f'track:"{t}"', limit=10)
+        cands += found
+        if not found:
             cands += sp.search_tracks(f"{t} {artist}", limit=10)
 
     other_service = "ytm" if from_service == "spotify" else "spotify"
