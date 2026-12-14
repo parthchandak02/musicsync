@@ -95,6 +95,9 @@ def start_signin(con) -> dict:
 
 
 # --- requests adapter --------------------------------------------------------------------------
+RETRY_WAITS = (3, 10, 30)   # seconds between tries of one request
+
+
 class RelayAdapter(BaseAdapter):
     """Sends a requests.PreparedRequest through the relay. With signed_in, the relay adds the
     sign-in it keeps (cookies + SAPISIDHASH); refreshed cookies stay on the relay."""
@@ -109,22 +112,29 @@ class RelayAdapter(BaseAdapter):
         body = request.body
         if isinstance(body, str):
             body = body.encode()
-        try:
-            r = self.http.post("/forward", json={"method": request.method, "url": request.url, "headers": headers,
-                                                 "auth": self.signed_in,
-                                                 "body": base64.b64encode(body).decode() if body else None})
-        except httpx.HTTPError as e:
-            raise RelayError(f"relay offline ({type(e).__name__})") from None
-        if r.status_code == 401:
-            raise RelayError("relay refused the token")
-        try:
-            j = r.json()
-        except ValueError:
-            raise RelayError(f"relay answered {r.status_code}") from None
-        if j.get("error") == "needs_signin":
-            raise SignedOut("YouTube Music needs signing in again on the home relay")
-        if not j.get("status"):
-            raise RelayError(f"relay: {j.get('error', 'failed')}")
+        req = {"method": request.method, "url": request.url, "headers": headers, "auth": self.signed_in,
+               "body": base64.b64encode(body).decode() if body else None}
+        for wait in RETRY_WAITS + (None,):   # a slow answer or a dropped connection: try again, don't give up the run
+            try:
+                r = self.http.post("/forward", json=req)
+            except httpx.HTTPError as e:
+                err = RelayError(f"relay offline ({type(e).__name__})")
+            else:
+                if r.status_code == 401:
+                    raise RelayError("relay refused the token")
+                try:
+                    j = r.json()
+                except ValueError:
+                    err = RelayError(f"relay answered {r.status_code}")
+                else:
+                    if j.get("error") == "needs_signin":
+                        raise SignedOut("YouTube Music needs signing in again on the home relay")
+                    if j.get("status"):
+                        break
+                    err = RelayError(f"relay: {j.get('error', 'failed')}")
+            if wait is None:
+                raise err
+            time.sleep(wait)
         if j.get("blocked"):
             raise Blocked("YouTube asked to slow down (unusual traffic)")
         pairs = j.get("headers") or []

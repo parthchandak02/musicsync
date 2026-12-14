@@ -445,3 +445,29 @@ def test_sync_skips_videos_already_in_the_playlist_and_unlikeable_ones(env, monk
         db.put(con, "ytm_no_rate", ["v5"])
         one_pass(sync, con, sp, yt)
     assert yt.adds("y1") == ["v1"] and yt.likes_done() == []
+
+
+def test_adapter_retries_a_slow_or_dropped_request(env, monkeypatch):
+    """One YouTube timeout on the Mac must not send the whole run to the official API."""
+    db, relay, _, _ = env
+    real = httpx.Client
+    monkeypatch.setattr(relay, "RETRY_WAITS", (0, 0, 0))
+    calls = []
+
+    def transport(req):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(200, json={"status": 0, "error": "TimeoutError"})
+        if len(calls) == 2:
+            raise httpx.ConnectError("dropped")
+        return httpx.Response(200, json={"status": 200, "reason": "OK", "headers": [["Content-Type", "application/json"]],
+                                         "body": base64.b64encode(b'{"ok": 1}').decode()})
+    monkeypatch.setattr(relay, "_http", lambda: real(base_url="http://relay.test", transport=httpx.MockTransport(transport)))
+    s = relay.session(signed_in=True)
+    assert s.post("https://music.youtube.com/youtubei/v1/browse", json={}).json() == {"ok": 1}
+    assert len(calls) == 3
+    calls.clear()
+    monkeypatch.setattr(relay, "_http", lambda: real(base_url="http://relay.test", transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"status": 0, "error": "TimeoutError"}))))
+    with pytest.raises(relay.RelayError):
+        relay.session(signed_in=True).post("https://music.youtube.com/youtubei/v1/browse", json={})
