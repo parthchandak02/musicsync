@@ -498,11 +498,49 @@ def test_relay_recovers_a_jar_google_signed_out_from_its_profile(monkeypatch):
         calls.append(inject)
         m.state.update(signin="signed_in")
     monkeypatch.setattr(m, "refresh", refresh)
+    monkeypatch.setattr(m, "probe", lambda: True)
     st = m.keepalive()
     assert calls == [False] and st["signin"] == "signed_in" and st["signin_error"] is None
     monkeypatch.setattr(m, "rotate", lambda: m.state.update(signin="needs_signin", signin_error="signed out by Google"))
     m.keepalive()
     assert calls == [False]          # not again within half an hour
+
+
+def test_relay_notices_youtube_answering_signed_out_while_cookies_look_fine(monkeypatch):
+    m = _relay_module()
+    calls, answers = [], [False, True]      # the jar's session ended; the profile's own sign-in renews it
+    monkeypatch.setattr(m, "rotate", lambda: m.state.update(signin="signed_in"))
+    monkeypatch.setattr(m, "refresh", lambda inject=True: (calls.append(inject), m.state.update(signin="signed_in")))
+    monkeypatch.setattr(m, "probe", lambda: answers.pop(0))
+    st = m.keepalive()
+    assert calls == [False] and st["signin"] == "signed_in" and st["signin_error"] is None
+
+
+def test_relay_stays_signed_out_when_the_profile_cannot_renew(monkeypatch):
+    m = _relay_module()
+    monkeypatch.setattr(m, "rotate", lambda: m.state.update(signin="signed_in"))
+    monkeypatch.setattr(m, "refresh", lambda inject=True: m.state.update(signin="signed_in"))
+    monkeypatch.setattr(m, "probe", lambda: False)
+    st = m.keepalive()
+    assert st["signin"] == "needs_signin" and st["signin_error"] == "signed out by Google"
+
+
+def test_relay_probe_reads_logged_in_from_the_page(monkeypatch):
+    import base64
+    m = _relay_module()
+    for page, want in ((b'..."LOGGED_IN":true,...', True), (b'"LOGGED_IN":false,', False), (b"<html>", None)):
+        monkeypatch.setattr(m, "forward", lambda req, page=page: {"status": 200, "body": base64.b64encode(page).decode()})
+        assert m.probe() is want
+
+
+def test_signed_out_answer_from_youtube_marks_the_relay_signed_out(env):
+    db, relay, ytm, _ = env
+    with db.db() as con:
+        y = ytm.YTM.__new__(ytm.YTM)
+        y.con, y.notes, y._inner = con, [], object()
+        y._inner_failed(KeyError("... 'signInEndpoint': {'hack': True} ..."), "library read")
+        assert "signing in again" in y.notes[0]
+        assert db.get(con, "ytm_relay")["signin"] == "needs_signin"
 
 
 def test_library_is_read_through_the_relay_when_signed_in(env, monkeypatch):

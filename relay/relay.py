@@ -380,15 +380,43 @@ def refresh(inject: bool = True) -> None:
 RECOVER_EVERY = 1800   # seconds between tries to recover a signed-out jar from the profile
 
 
+PROBE_EVERY = 1800   # seconds between checks that YouTube really treats the jar as signed in
+PROBE_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+
+
+def probe() -> bool | None:
+    """Ask YouTube Music itself: the cookies can all be there while Google has ended the session
+    (Dec 14: rotation kept answering 200, but every read came back signed out)."""
+    try:
+        res = forward({"method": "GET", "url": "https://music.youtube.com/", "auth": True,
+                       "headers": {"User-Agent": PROBE_UA}})
+    except OSError:
+        return None
+    if res.get("status") != 200:
+        return None
+    page = base64.b64decode(res.get("body") or "")
+    state["probed_at"] = time.time()
+    if b'"LOGGED_IN":true' in page:
+        return True
+    if b'"LOGGED_IN":false' in page:
+        return False
+    return None
+
+
 def keepalive() -> dict:
     rotate()
+    if state["signin"] == "signed_in" and time.time() - state.get("probed_at", 0) > PROBE_EVERY:
+        if probe() is False:
+            state.update(signin="needs_signin", signin_error="signed out by Google")
     if state["signin"] == "signed_in" and time.time() - (state["refreshed_at"] or 0) > REFRESH_EVERY:
         refresh()
     elif (state["signin"] == "needs_signin" and state.get("signin_error") == "signed out by Google"
           and time.time() - state.get("recover_at", 0) > RECOVER_EVERY):
         state["recover_at"] = time.time()
         refresh(inject=False)
-        if state["signin"] == "signed_in":
+        if state["signin"] == "signed_in" and probe() is False:
+            state.update(signin="needs_signin", signin_error="signed out by Google")
+        elif state["signin"] == "signed_in":
             state["signin_error"] = None
     return {"ok": True, **state}
 

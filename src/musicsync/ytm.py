@@ -567,6 +567,8 @@ class YTM:
     def _inner_failed(self, e: Exception, what: str) -> None:
         """Stop using the free path for this run; the official API takes over."""
         from . import relay
+        if isinstance(e, KeyError) and "signInEndpoint" in str(e):   # YouTube answered as if signed out
+            e = relay.SignedOut("YouTube answered as signed out")
         if isinstance(e, relay.SignedOut):
             relay.mark_signed_out(self.con, str(e))
             msg = "YouTube Music needs signing in again on your Mac (Setup › Sign in). Using the official API meanwhile."
