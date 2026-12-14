@@ -42,6 +42,9 @@ def clean(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+# a sing-along or sound-alike recording of someone else's song
+_KARAOKE = re.compile(r"karaoke|in the style of|made famous by|originally performed|tribute to", re.I)
+
 # words that make a different recording of the same song
 _VARIANT = re.compile(r"\b(remix|mix|live|acoustic|unplugged|lofi|lo fi|slowed|reverb|sped up|instrumental|karaoke|cover|mashup|reprise|version)\b")
 
@@ -72,10 +75,12 @@ def score(src: dict, cand: dict) -> float:
     title = _sim(src["title"], cand["title"])
     sa = _artists(src["artists"])
     ca = _artists(cand["artists"])
+    stranger = False   # no artist in common, both written in Latin letters: someone else's recording
     if sa and ca:
         overlap = len(sa & ca) / min(len(sa), len(ca))
         if not overlap:  # names can be joined differently ("A & B" vs ["A","B"])
             overlap = max(_sim(" ".join(sorted(sa)), " ".join(sorted(ca))), 0.0)
+            stranger = overlap <= 0.7 and all(a.isascii() for a in sa | ca)
             overlap = overlap if overlap > 0.7 else overlap * 0.5
     else:
         overlap = 0.5
@@ -86,6 +91,11 @@ def score(src: dict, cand: dict) -> float:
     else:
         dur = 0.6
     total = 0.5 * title + 0.35 * overlap + 0.15 * dur
+    if stranger:   # a cover by another artist is not worth asking about
+        total = min(total, REVIEW - 0.05)
+    cand_text = cand["title"] + " " + " ".join(cand.get("artists") or [])
+    if _KARAOKE.search(cand_text) and not _KARAOKE.search(src["title"] + " " + " ".join(src.get("artists") or [])):
+        total = min(total, REVIEW - 0.1)
     if title < 0.7:  # a different song by the same artist must never pass
         total = min(total, title * 0.8)
     elif title < 0.9:  # close but not the same title ("Love" / "Lovely"): a person decides

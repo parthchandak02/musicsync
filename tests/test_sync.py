@@ -309,3 +309,15 @@ def test_artists_are_not_repeated():
         "contentDetails": {"duration": "PT3M"}})
     assert song["artists"] == ["The Rish", "Rishabh Kant", "Mohit Bhargava"]
     assert db.uniq(["A", "a ", "B"]) == ["A", "B"]
+
+
+def test_covers_and_karaoke_are_not_sent_to_review():
+    from musicsync import matching
+    src = {"title": "I Love You Always Forever", "artists": ["Donna Lewis"], "duration_ms": 239000}
+    cover = {"title": "I Love You Always Forever", "artists": ["Jukebox the Ghost"], "duration_ms": 237000}
+    kar = {"title": "Cool Kids (Karaoke Version) [Originally Performed by Echosmith]", "artists": ["ProLine Karaoke"], "duration_ms": 237000}
+    assert matching.score(src, cover) < matching.REVIEW
+    assert matching.score({"title": "Cool Kids", "artists": ["Echosmith"], "duration_ms": 237000}, kar) < matching.REVIEW
+    # other scripts are not judged by artist spelling: "Arijit Singh" may be written अरिजीत सिंह
+    hindi = {"title": "Kesariya", "artists": ["अरिजीत सिंह"], "duration_ms": 268000}
+    assert matching.score({"title": "Kesariya", "artists": ["Arijit Singh"], "duration_ms": 268000}, hindi) >= matching.REVIEW
