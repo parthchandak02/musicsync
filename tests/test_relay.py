@@ -503,3 +503,27 @@ def test_relay_recovers_a_jar_google_signed_out_from_its_profile(monkeypatch):
     monkeypatch.setattr(m, "rotate", lambda: m.state.update(signin="needs_signin", signin_error="signed out by Google"))
     m.keepalive()
     assert calls == [False]          # not again within half an hour
+
+
+def test_library_is_read_through_the_relay_when_signed_in(env, monkeypatch):
+    db, relay, ytm, _ = env
+
+    class Inner:
+        def get_liked_songs(self, limit=None):
+            return {"tracks": [{"videoId": "v1", "title": "Yellow", "artists": [{"name": "Coldplay"}], "duration_seconds": 266}]}
+
+        def get_library_playlists(self, limit=None):
+            return [{"playlistId": "LM"}, {"playlistId": "PLmine", "title": "Gym"}, {"playlistId": "PLtheirs"}]
+
+        def get_playlist(self, pid, limit=None):
+            tracks = [{"videoId": "v2", "title": "Clocks", "artists": [{"name": "Coldplay"}]}, {"videoId": "v2", "title": "Clocks"}]
+            return {"owned": pid == "PLmine", "title": "Gym", "tracks": tracks}
+    with db.db() as con:
+        y = ytm.YTM.__new__(ytm.YTM)
+        y.con, y.notes, y.preview = con, [], False
+        y._inner, y._inner_tried, y._retry_at, y._hdr_tried = Inner(), True, 0.0, True
+        y._items, y._lists, y._raw, y._index, y.stale_at = {}, None, {}, None, 123
+        assert y._load_via_relay()
+        assert [p["playlistId"] for p in y._lists] == ["PLmine"] and y.stale_at is None
+        assert [t["id"] for t in y._items["PLmine"]] == ["v2"] and y._items[ytm.LIKED][0]["title"] == "Yellow"
+        assert db.get(con, "ytm_library")["cost"] == 0

@@ -442,8 +442,9 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
         if not run.dry:
             if sid:
                 _snapshot(con, "spotify", sid, [t["id"] for t in sp_items] + done_sp)
-            if yid and not getattr(ytm, "stale_at", None):
-                _snapshot(con, "ytm", yid, [t["id"] for t in yt_items] + done_yt)
+            seen = [] if getattr(ytm, "stale_at", None) else [t["id"] for t in yt_items]   # an old copy: not "now"
+            if yid and (seen or done_yt):   # songs this run added are remembered either way
+                _snapshot(con, "ytm", yid, seen + done_yt)
         con.commit()
     run.count("playlists_synced", len(pairs))
     prev = db.get(con, "playlist_plan") or {}

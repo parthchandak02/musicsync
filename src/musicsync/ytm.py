@@ -254,6 +254,16 @@ def from_video(v: dict) -> dict:
     }
 
 
+def _uniq_songs(tracks) -> list[dict]:
+    seen, out = set(), []
+    for t in tracks:
+        n = norm(t)
+        if n and n["id"] not in seen:
+            seen.add(n["id"])
+            out.append(n)
+    return out
+
+
 def norm(t: dict) -> dict | None:
     """A ytmusicapi result (browser headers) as a song."""
     vid = t.get("videoId")
@@ -438,6 +448,8 @@ class YTM:
             self._items, self._lists, self._index = {}, None, None
         saved = db.get(self.con, "ytm_library")
         before = quota(self.con)["used"]
+        if self._load_via_relay():   # signed in on the home relay: free
+            return
         if saved and quota_left(self.con) < saved.get("cost", 150) + 20:
             return self._use_saved(saved)
         try:
@@ -452,6 +464,39 @@ class YTM:
         self.stale_at = None
         db.put(self.con, "ytm_library", {"at": time.time(), "cost": quota(self.con)["used"] - before, "lists": self._lists,
                                          "items": {pid: [t["id"] for t in items] for pid, items in self._items.items()}})
+
+    def _load_via_relay(self) -> bool:
+        """Read likes and your own playlists through the home relay (no allowance used)."""
+        if not self.free_writes:
+            return False
+        try:
+            inner = self._inner
+            liked = inner.get_liked_songs(limit=None).get("tracks") or []
+            lists, items, raw = [], {}, {}
+            for p in inner.get_library_playlists(limit=None):
+                pid = p.get("playlistId") or ""
+                if not pid.startswith(("PL", "VLPL")):   # Liked Music, Episodes for later and the like
+                    continue
+                pid = pid.removeprefix("VL")
+                pl = inner.get_playlist(pid, limit=None)
+                if not pl.get("owned"):
+                    continue
+                tracks = pl.get("tracks") or []
+                raw[pid] = {t["videoId"] for t in tracks if t.get("videoId")}
+                items[pid] = _uniq_songs(tracks)
+                lists.append({"playlistId": pid, "title": pl.get("title") or p.get("title") or "", "owned": True})
+        except Exception as e:  # noqa: BLE001 - the official API reads it instead
+            self._inner_failed(e, "library read")
+            return False
+        raw[LIKED] = {t["videoId"] for t in liked if t.get("videoId")}
+        items[LIKED] = _uniq_songs(liked)
+        self._lists, self._items, self._raw, self._index, self.stale_at = lists, items, raw, None, None
+        for songs in items.values():
+            for t in songs:
+                db.upsert_track(self.con, "ytm", t)
+        db.put(self.con, "ytm_library", {"at": time.time(), "cost": 0, "lists": lists,
+                                         "items": {pid: [t["id"] for t in songs] for pid, songs in items.items()}})
+        return True
 
     def _use_saved(self, saved):
         self.stale_at = saved["at"]
