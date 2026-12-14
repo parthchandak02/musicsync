@@ -125,14 +125,49 @@ class Spotify:
             if t and t.get("id"):
                 yield norm(t), it.get("added_at")
 
+    # Playlist reads count against Spotify's Development Mode quota too, so a playlist is only read
+    # again when its snapshot_id changed, and when the quota is used up the last copy is used.
+    stale = False   # this run uses a saved copy of your playlists (Spotify's quota was used up)
+
     def playlists(self):
-        yield from self.pages("/me/playlists", limit=50)
+        try:
+            lists = list(self.pages("/me/playlists", limit=50))
+        except RateLimited:
+            saved = db.get(self.con, "spotify_playlists")
+            if not saved:
+                raise
+            self.stale = True
+            self._snap = {}
+            return saved["lists"]
+        keep = ("id", "name", "owner", "snapshot_id", "items", "tracks")
+        db.put(self.con, "spotify_playlists", {"at": time.time(), "lists": [
+            {k: ({"id": (p.get("owner") or {}).get("id")} if k == "owner" else p.get(k)) for k in keep} for p in lists]})
+        self._snap = {p["id"]: p.get("snapshot_id") for p in lists}
+        return lists
 
     def playlist_tracks(self, playlist_id):
-        for it in self.pages(f"/playlists/{playlist_id}/items", limit=100, additional_types="track"):
-            t = it.get("item") or it.get("track")
-            if t and t.get("id") and t.get("type", "track") == "track" and not it.get("is_local"):
-                yield norm(t)
+        key = f"spotify_playlist:{playlist_id}"
+        saved = db.get(self.con, key)
+        snap = getattr(self, "_snap", {}).get(playlist_id)
+        if saved and (self.stale or (snap and saved.get("snapshot_id") == snap)):
+            out = [db.track(self.con, "spotify", i) for i in saved["ids"]]
+            if all(out):
+                return out
+        try:
+            out = []
+            for it in self.pages(f"/playlists/{playlist_id}/items", limit=100, additional_types="track"):
+                t = it.get("item") or it.get("track")
+                if t and t.get("id") and t.get("type", "track") == "track" and not it.get("is_local"):
+                    out.append(norm(t))
+        except RateLimited:
+            if not saved:
+                raise
+            self.stale = True
+            return [t for t in (db.track(self.con, "spotify", i) for i in saved["ids"]) if t]
+        for t in out:
+            db.upsert_track(self.con, "spotify", t)
+        db.put(self.con, key, {"snapshot_id": snap, "ids": [t["id"] for t in out]})
+        return out
 
     def recently_played(self, after_ms: int | None = None):
         params = {"limit": 50}

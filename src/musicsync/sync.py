@@ -33,6 +33,7 @@ class Run:
         self.writes = 0
         self.notes: list[str] = []
         self.spotify_paused = False
+        self.spotify_writes_paused = False
         self.to_search: set[str] = set()   # Spotify songs waiting for a YouTube search
         self.later: set[str] = set()       # YouTube songs waiting for a Spotify search
         self.quota_out = False   # YouTube's daily limit reached: YouTube changes wait for tomorrow
@@ -100,6 +101,11 @@ def _match(run: Run, from_service, src, sp, ytm):
         return None, "later"
     run.con.commit()
     return other, status
+
+
+def _spotify_writes_paused(run: Run) -> None:
+    run.spotify_writes_paused = True
+    run.notes.append("Spotify's daily allowance for playlist changes ran out; the rest are added at a later run.")
 
 
 def _write_ok(run: Run, n=1) -> bool:
@@ -217,11 +223,18 @@ def sync_likes(run: Run, sp: Spotify, ytm: YTM):
     for t, sid in to_sp:
         if not _write_ok(run):
             break
-        sp_new.append(sid)
+        sp_new.append((t, sid))
+    if sp_new and not run.dry:
+        try:
+            sp.save_tracks([sid for _, sid in sp_new])
+        except RateLimited:   # Spotify's quota: these wait for the next run
+            run.notes.append("Spotify's daily allowance for likes ran out; the rest are liked at a later run.")
+            sp_new = []
+    for t, sid in sp_new:
         run.action("like", "spotify", "likes", sid, f"{t['title']} — {', '.join(db.uniq(t['artists']))}", not run.dry)
         run.count("liked_on_spotify")
+    sp_new = [sid for _, sid in sp_new]
     if sp_new and not run.dry:
-        sp.save_tracks(sp_new)
         for sid in sp_new:
             run.con.execute("INSERT INTO likes (service, track_id, first_seen, by_sync) VALUES ('spotify',?,?,1) "
                             "ON CONFLICT DO UPDATE SET removed_at=NULL", (sid, db.now()))
@@ -253,7 +266,12 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
     now = db.now()
 
     sp_lists = {}
-    for p in sp.playlists():
+    try:
+        sp_playlists = sp.playlists()
+    except RateLimited:
+        run.notes.append("Spotify's daily allowance for reading playlists is used up; playlists sync at a later run.")
+        return
+    for p in sp_playlists:
         owned = (p.get("owner") or {}).get("id") == me
         con.execute("""INSERT INTO playlists (service, service_id, name, owned, track_count, last_seen) VALUES ('spotify',?,?,?,?,?)
                        ON CONFLICT DO UPDATE SET name=excluded.name, owned=excluded.owned, track_count=excluded.track_count, last_seen=excluded.last_seen""",
@@ -337,7 +355,13 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
         row = {"key": key, "name": name, "sp_id": sid, "yt_id": yid, "sp_count": sp_count.get(sid), "yt_count": yt_count.get(yid),
                "status": "paired", "to_yt": 0, "to_sp": 0, "pending_yt": 0}
         plan.append(row)
-        sp_items = sp_cache.setdefault(sid, list(sp.playlist_tracks(sid))) if sid else []
+        try:
+            sp_items = sp_cache.setdefault(sid, list(sp.playlist_tracks(sid))) if sid else []
+        except RateLimited:   # never read before and Spotify's allowance is used up: next run
+            row["status"] = "waiting"
+            if "Some Spotify playlists could not be read" not in " ".join(run.notes):
+                run.notes.append("Some Spotify playlists could not be read (Spotify's daily allowance); they sync at a later run.")
+            continue
         yt_items = yt_contents.get(yid, []) if yid else []
         for t in sp_items:
             db.upsert_track(con, "spotify", t)
@@ -397,7 +421,13 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
                     continue
                 new_id = yid = made[0] if made else None
             elif not run.dry:
-                new_id = sid = sp.create_playlist(name, desc)["id"]
+                if run.spotify_writes_paused:
+                    continue
+                try:
+                    new_id = sid = sp.create_playlist(name, desc)["id"]
+                except RateLimited:
+                    _spotify_writes_paused(run)
+                    continue
             if not run.dry:
                 con.execute("INSERT INTO playlist_links (spotify_id, ytm_id, name, created) VALUES (?,?,?,?)", (sid, yid, name, now))
             run.action("playlist_create", target, new_id, None, name, not run.dry)
@@ -426,13 +456,20 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
             if _ytm_write(run, ytm.add_one, yid, vid):
                 done_yt.append(vid)
                 run.action("playlist_add", "ytm", yid, vid, label, not run.dry)
+        todo_sp = []
         for tid, label in add_sp:
-            if not _write_ok(run):
+            if run.spotify_writes_paused or not _write_ok(run):
                 break
+            todo_sp.append((tid, label))
+        if todo_sp and not run.dry:
+            try:
+                sp.add_to_playlist(sid, [t for t, _ in todo_sp])
+            except RateLimited:   # Spotify's quota: these wait for the next run
+                _spotify_writes_paused(run)
+                todo_sp = []
+        for tid, label in todo_sp:
             done_sp.append(tid)
             run.action("playlist_add", "spotify", sid, tid, label, not run.dry)
-        if done_sp and not run.dry:
-            sp.add_to_playlist(sid, done_sp)
         if not run.dry:
             row["pending_yt"] = len(add_yt) - len(done_yt)
             row["to_yt"], row["to_sp"] = 0, len(add_sp) - len(done_sp)

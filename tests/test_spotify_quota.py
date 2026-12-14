@@ -96,3 +96,48 @@ def test_home_estimate_uses_daily_runs_without_catchup(app):
     assert f"next batch {daily}" in text(c.get("/").text)
     m.jobs.scheduled_catchup()
     assert f"next batch {m.web.when(wait)}" in text(c.get("/").text)
+
+
+def _sp_with(m, monkeypatch, routes):
+    """A real Spotify client whose HTTP answers come from routes: path -> (status, json)."""
+    import httpx
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        status, body = routes(req.url.path)
+        return httpx.Response(status, json=body, headers={"retry-after": "80000"} if status == 429 else {})
+    with m.db.db() as con:
+        sp = m.spotify.Spotify(con)
+    sp.http = httpx.Client(base_url=m.spotify.API, transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(sp, "_access_token", lambda: "t")
+    return sp, calls
+
+
+TRACK = {"id": "s1", "name": "Yellow", "artists": [{"name": "Coldplay"}], "duration_ms": 266000, "type": "track"}
+
+
+def test_unchanged_playlist_is_not_read_again(app, monkeypatch):
+    c, m = app
+    lists = {"items": [{"id": "p1", "name": "Gym", "owner": {"id": "me"}, "snapshot_id": "A"}], "next": None}
+    sp, calls = _sp_with(m, monkeypatch, lambda p: (200, lists) if p.endswith("/me/playlists") else (200, {"items": [{"item": TRACK}], "next": None}))
+    with m.db.db() as con:
+        sp.con = con
+        sp.playlists(); assert [t["id"] for t in sp.playlist_tracks("p1")] == ["s1"]
+        sp.playlists(); assert [t["id"] for t in sp.playlist_tracks("p1")] == ["s1"]
+    assert calls.count("/v1/playlists/p1/items") == 1
+
+
+def test_playlist_quota_used_up_falls_back_to_the_saved_copy(app, monkeypatch):
+    c, m = app
+    lists = {"items": [{"id": "p1", "name": "Gym", "owner": {"id": "me"}, "snapshot_id": "A"}], "next": None}
+    sp, _ = _sp_with(m, monkeypatch, lambda p: (200, lists) if p.endswith("/me/playlists") else (200, {"items": [{"item": TRACK}], "next": None}))
+    with m.db.db() as con:
+        sp.con = con
+        sp.playlists(); sp.playlist_tracks("p1")
+    out = {"error": {"status": 429, "reason": "QUOTA_EXCEEDED"}}
+    sp2, _ = _sp_with(m, monkeypatch, lambda p: (429, out))
+    with m.db.db() as con:
+        sp2.con = con
+        assert [p["id"] for p in sp2.playlists()] == ["p1"] and sp2.stale
+        assert [t["id"] for t in sp2.playlist_tracks("p1")] == ["s1"]
