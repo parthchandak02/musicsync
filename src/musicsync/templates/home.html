@@ -52,7 +52,7 @@
 <li><a href="/runs/{{ r.id }}">
 <span class="mark {{ kind }}">{{ icon('x' if r.status=='error' else 'eye' if r.dry_run else 'clock' if r.status=='running' or partial else 'check') }}</span>
 <span class="grow"><b>{{ r.started|when }}</b>
-<small>{% if r.status=='error' %}Stopped with an error{% elif r.status=='running' %}Running{% else %}{{ ((s.get('liked_on_ytm') or 0) + (s.get('liked_on_spotify') or 0))|n('like') }} · {{ ((s.get('added_to_ytm_playlists') or 0) + (s.get('added_to_spotify_playlists') or 0))|n('playlist song') }}{% if s.get('ytm_pending') and not r.dry_run %} · {{ s.ytm_pending }} waiting{% elif r.dry_run and s.get('ytm_minutes') %} · about {{ s.ytm_minutes|n('minute') }}{% elif r.dry_run and s.get('ytm_days') %} · about {{ s.ytm_days|n('day') }}{% endif %}{% endif %}</small></span>
+<small>{% if r.status=='error' %}Stopped with an error{% elif r.status=='running' %}Running{% else %}{{ ((s.get('liked_on_ytm') or 0) + (s.get('liked_on_spotify') or 0))|n('like') }} · {{ ((s.get('added_to_ytm_playlists') or 0) + (s.get('added_to_spotify_playlists') or 0))|n('playlist song') }}{% if s.get('ytm_pending') and not r.dry_run %} · {{ '{:,}'.format(s.ytm_pending) }} waiting{% elif r.dry_run and s.get('ytm_minutes') %} · about {{ s.ytm_minutes|n('minute') }}{% elif r.dry_run and s.get('ytm_days') %} · about {{ s.ytm_days|n('day') }}{% endif %}{% endif %}</small></span>
 <span class="tag {{ kind }}">{{ 'Failed' if r.status=='error' else 'Running' if r.status=='running' else 'Preview' if r.dry_run else 'Partial' if partial else 'Done' }}</span><span class="chev">{{ icon('chev') }}</span></a></li>
 {% endfor %}</ul></section>
 {% endif %}

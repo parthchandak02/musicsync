@@ -65,10 +65,10 @@
 <!-- ============================== YouTube Music ============================== -->
 <section class="panel">
 <div class="ph"><h2><span class="svc yt"></span>YouTube Music</h2>
-{% if st.ytm_ok and st.ytm_quota.used >= st.ytm_quota_stop %}<span class="tag warn">Allowance used today</span>{% elif st.ytm_ok %}<span class="tag ok">{{ icon('check') }}Connected</span>{% elif st.ytm %}<span class="tag bad">Needs attention</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
+{% if st.ytm_ok and not mac and st.ytm_quota.used >= st.ytm_quota_stop %}<span class="tag warn">Allowance used today</span>{% elif st.ytm_ok %}<span class="tag ok">{{ icon('check') }}Connected</span>{% elif st.ytm %}<span class="tag bad">Needs attention</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
 {% if st.ytm_ok %}
-<div class="pb"><p>Signed in with Google, through the official YouTube API.</p>
-<small>Today: {{ '{:,}'.format(st.ytm_quota.used) }} of {{ '{:,}'.format(st.ytm_quota_stop) }} YouTube units used (resets midnight Pacific).</small>
+<div class="pb"><p>{% if mac %}Changes go through your Mac. The official YouTube API is the backup.{% else %}Signed in with Google, through the official YouTube API.{% endif %}</p>
+<small>Backup route today: {{ '{:,}'.format(st.ytm_quota.used) }} of {{ '{:,}'.format(st.ytm_quota_stop) }} YouTube units used (resets midnight Pacific).</small>
 <div class="actions"><form method="post" action="/setup/ytm-check"><button class="btn small">{{ icon('sync') }}Test again</button></form>
 <form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="ytm"><button class="btn danger">{{ icon('unlink') }}Disconnect YouTube Music</button></form></div></div>
 {% else %}
@@ -172,7 +172,7 @@
 <small>Likes, songs in paired playlists, and new private playlists. Never removes or unlikes anything.</small></div></li>
 </ol>
 <ul class="rows plain">
-<li><span class="grow"><b><span class="svc sp"></span>Spotify</b><small>Spotify’s own API, about 500 new songs looked up a run.</small></span></li>
+<li><span class="grow"><b><span class="svc sp"></span>Spotify</b><small>Spotify’s own API. About 575 new songs looked up a day (Spotify’s limit); songs it already knows are matched without a lookup.</small></span></li>
 {% if st.relay %}<li><span class="grow"><b><span class="svc yt"></span>YouTube Music, through your Mac</b><small>This server sends its YouTube Music requests over a private tunnel to your Mac mini, which adds your sign-in and passes them on. Your YouTube sign-in stays on the Mac and is kept fresh every 10 minutes. No daily limit.</small></span></li>
 <li><span class="grow"><b>Backup route</b><small>When the Mac is off or signed out, YouTube’s official API takes over: about 150 changes a day. If the sign-in drops, Home says so; press Sign in on my Mac and sign in in the window that opens there.</small></span></li>
 {% else %}<li><span class="grow"><b><span class="svc yt"></span>YouTube Music</b><small>YouTube’s official API: about 150 changes a day, so a big library takes a few days.</small></span></li>{% endif %}

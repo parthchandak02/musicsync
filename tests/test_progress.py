@@ -113,3 +113,20 @@ def test_time_left_follows_the_recent_pace(app, monkeypatch):
         p = m.db.get(con, "sync_progress")
     rate = (p["done"] - p["done0"]) / (p["at"] - p["since"])
     assert rate < 2
+
+
+def test_waiting_uses_a_newer_preview_even_when_it_plans_nothing(app, monkeypatch):
+    c, m = app
+    connect_both(m.db)
+    relay_on(m, monkeypatch)
+    add_run(m.db, summary={"spotify_likes": 10, "ytm_likes": 5, "ytm_pending": 3278, "notes": []})
+    add_run(m.db, dry=True, summary={"spotify_likes": 10, "ytm_likes": 5, "notes": []})
+    assert "YouTube Music changes to make" not in text(c.get("/").text)
+
+
+def test_setup_names_the_mac_route_when_it_is_healthy(app, monkeypatch):
+    c, m = app
+    connect_both(m.db)
+    relay_on(m, monkeypatch)
+    page = text(c.get("/setup").text)
+    assert "Changes go through your Mac" in page and "about 500" not in page

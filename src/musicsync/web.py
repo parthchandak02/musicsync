@@ -62,7 +62,7 @@ def ago(ts):
 
 
 env.filters["ago"] = ago
-env.filters["n"] = lambda n, word: f"{n} {word}" + ("" if n == 1 else "s")
+env.filters["n"] = lambda n, word: (f"{n:,}" if isinstance(n, int) else f"{n}") + f" {word}" + ("" if n == 1 else "s")
 env.filters["fromjson"] = lambda s: json.loads(s) if s else {}
 env.globals.update(BASE_URL=config.BASE_URL, AUTH=config.AUTH, sync_at=config.sync_time_label)
 
@@ -279,13 +279,15 @@ def waiting(con) -> list[dict]:
     next_run = when(nxt.timestamp())
     out = []
     queued = real.get("ytm_pending", 0)
-    ready = s.get("ytm_planned", 0) if full and full[0][0] else 0
+    newer_preview = bool(full and full[0][0])
+    ready = s.get("ytm_planned", 0) if newer_preview else 0
     left = max(0, ytm.STOP_AT - q["used"])
     mac = relay_ok(con)
     now_running = progress(con) is not None
     route = "Going through your Mac now (no daily limit)" if now_running else f"Through your Mac at the next run, {next_run} (no daily limit)"
     if mac:
-        n = ready or queued   # the newest plan: a preview's if it is newer than the last real run
+        # the newest plan: a preview newer than the last real run replaces its count (even when it is 0)
+        n = ready if newer_preview else queued
         if n:
             out.append({"kind": "yt", "text": f"{n:,} YouTube Music changes to make", "sub": route})
         if s.get("ytm_to_search"):
@@ -534,8 +536,9 @@ def stats_page(range: str = "medium_term"):
 def setup_page(msg: str = ""):
     with db.db() as con:
         st = status(con)
+        mac = relay_ok(con)
     return page("setup.html", st=st, redirect=config.SPOTIFY_REDIRECT, scopes=spotify.SCOPES.split(),
-                base=config.BASE_URL, msg=msg, nav="setup")
+                base=config.BASE_URL, msg=msg, mac=mac, nav="setup")
 
 
 @app.post("/setup/spotify-app")
