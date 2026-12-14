@@ -6,7 +6,6 @@ import hashlib
 import hmac
 import json
 import math
-import re
 import secrets
 import threading
 import time
@@ -16,7 +15,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -741,19 +740,3 @@ def playlist_covers() -> dict[str, str]:
 
 env.filters["cover"] = cover
 env.globals.update(recent_art=recent_art, track_image=track_image, playlist_covers=playlist_covers)
-
-COMPARE = HERE / "static_private" / "compare"   # signed-in only: /static/ is public
-
-
-@app.get("/compare", response_class=HTMLResponse)
-def compare_list():
-    names = sorted(p.name for p in COMPARE.glob("*.png")) if COMPARE.is_dir() else []
-    return page("compare.html", names=names, nav="")
-
-
-@app.get("/compare/{name}")
-def compare_image(name: str):
-    path = COMPARE / name
-    if not re.fullmatch(r"[A-Za-z0-9_-]+\.png", name) or not path.is_file():
-        raise HTTPException(404)
-    return FileResponse(path, media_type="image/png", headers={"cache-control": "private, max-age=3600"})

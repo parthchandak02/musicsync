@@ -44,23 +44,3 @@ def test_playlist_covers_come_from_the_newest_snapshot(app):
     assert m.web.playlist_covers() == {"sp:p1": "https://i.scdn.co/2.jpg"}
     html = c.get("/playlists").text
     assert "https://i.scdn.co/2.jpg" in html and "https://i.scdn.co/1.jpg" not in html
-
-
-def test_compare_pages_need_sign_in_and_serve_only_pngs(make, tmp_path, monkeypatch):
-    c, m = make(auth="password", password=PW)
-    folder = tmp_path / "compare"
-    folder.mkdir()
-    (folder / "home-desktop-dark.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
-    (folder / "notes.txt").write_text("secret")
-    monkeypatch.setattr(m.web, "COMPARE", folder)
-    for path in ("/compare", "/compare/home-desktop-dark.png"):
-        r = c.get(path, follow_redirects=False)
-        assert r.status_code == 303 and r.headers["location"].startswith("/login")
-    sign_in(c)
-    html = c.get("/compare").text
-    assert "/compare/home-desktop-dark.png" in html and "notes.txt" not in html
-    r = c.get("/compare/home-desktop-dark.png")
-    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
-    assert c.get("/compare/notes.txt").status_code == 404
-    assert c.get("/compare/..%2Fnotes.png").status_code == 404
-    assert c.get("/compare/missing.png").status_code == 404

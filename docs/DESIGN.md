@@ -57,8 +57,7 @@ Added in the Dec 2026 polish pass:
 - Page titles 44 px serif on wide screens, 36 px on phones; stat numbers 34 px (Home 60 px).
 - Playlists use two columns of rows from 980 px.
 
-`/compare` (signed in) shows before/after screenshots from `src/musicsync/static_private/compare/`
-(also in `docs/screens/compare/`). Screenshots always come from `scripts/seed_demo.py` data
+Screenshots always come from `scripts/seed_demo.py` data
 (made-up gradient covers as data: URLs; `relay` and `running` args add the Mac route and a sync in
 progress), never the live site.
 
