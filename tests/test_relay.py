@@ -471,3 +471,19 @@ def test_adapter_retries_a_slow_or_dropped_request(env, monkeypatch):
         lambda r: httpx.Response(200, json={"status": 0, "error": "TimeoutError"}))))
     with pytest.raises(relay.RelayError):
         relay.session(signed_in=True).post("https://music.youtube.com/youtubei/v1/browse", json={})
+
+
+def test_run_goes_back_to_the_relay_after_it_was_offline(env, monkeypatch):
+    db, relay, ytm, _ = env
+    with db.db() as con:
+        y = ytm.YTM.__new__(ytm.YTM)
+        y.con, y.notes = con, []
+        y._inner, y._hdr, y._retry_at = object(), object(), 0.0
+        y._hdr_tried = y._inner_tried = True
+        y._inner_failed(relay.RelayError("relay: TimeoutError"), "write")
+        assert y._inner is None and y._retry_at > 0
+        y._maybe_retry_relay()
+        assert y._inner_tried                     # not yet: waits a few minutes
+        y._retry_at = 1.0
+        y._maybe_retry_relay()
+        assert not y._inner_tried and not y._hdr_tried and y._retry_at == 0

@@ -370,6 +370,7 @@ class YTM:
         self._hdr_tried = False
         self._inner = None          # signed-in ytmusicapi through the relay: writes with no quota
         self._inner_tried = False
+        self._retry_at = 0.0     # relay offline: try it again from this time (same run)
         self.notes: list[str] = []  # why free writes / searches stopped, for the run summary
         self.stale_at = None   # set when the library comes from the last saved read, not YouTube
 
@@ -475,6 +476,7 @@ class YTM:
     def search_songs(self, q: str, limit=10):
         if self.preview:
             raise SearchSkipped("previews don't search")
+        self._maybe_retry_relay()
         if not self._hdr_tried:
             self._hdr_tried = True
             try:
@@ -498,6 +500,7 @@ class YTM:
     @property
     def free_writes(self) -> bool:
         from . import relay
+        self._maybe_retry_relay()
         if not self._inner_tried:
             self._inner_tried = True
             if relay.configured() and relay.signed_in(self.con):
@@ -506,6 +509,15 @@ class YTM:
                 except Exception as e:  # noqa: BLE001
                     self._inner_failed(e, "sign-in")
         return self._inner is not None
+
+    RELAY_RETRY = 300   # seconds
+
+    def _maybe_retry_relay(self) -> None:
+        """After the relay went offline (the home computer lost its network, say), try it again every
+        few minutes, so a run does not stay on the official API once it is back."""
+        if self._retry_at and time.time() >= self._retry_at:
+            self._retry_at = 0.0
+            self._hdr_tried = self._inner_tried = False
 
     def _inner_failed(self, e: Exception, what: str) -> None:
         """Stop using the free path for this run; the official API takes over."""
@@ -524,6 +536,8 @@ class YTM:
         self._inner = None
         if isinstance(e, (relay.SignedOut, relay.Blocked, relay.RelayError)):
             self._hdr = None
+        if isinstance(e, relay.RelayError):
+            self._retry_at = time.time() + self.RELAY_RETRY
 
     def _free(self, fn, *args, **kw):
         """Run a free write; None means it could not (and the caller uses the official API)."""
