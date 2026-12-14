@@ -487,3 +487,19 @@ def test_run_goes_back_to_the_relay_after_it_was_offline(env, monkeypatch):
         y._retry_at = 1.0
         y._maybe_retry_relay()
         assert not y._inner_tried and not y._hdr_tried and y._retry_at == 0
+
+
+def test_relay_recovers_a_jar_google_signed_out_from_its_profile(monkeypatch):
+    m = _relay_module()
+    calls = []
+    monkeypatch.setattr(m, "rotate", lambda: m.state.update(signin="needs_signin", signin_error="signed out by Google"))
+
+    def refresh(inject=True):
+        calls.append(inject)
+        m.state.update(signin="signed_in")
+    monkeypatch.setattr(m, "refresh", refresh)
+    st = m.keepalive()
+    assert calls == [False] and st["signin"] == "signed_in" and st["signin_error"] is None
+    monkeypatch.setattr(m, "rotate", lambda: m.state.update(signin="needs_signin", signin_error="signed out by Google"))
+    m.keepalive()
+    assert calls == [False]          # not again within half an hour

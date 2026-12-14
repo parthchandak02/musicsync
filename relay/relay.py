@@ -334,8 +334,10 @@ def rotate() -> None:
         state.update(signin="signed_in", rotated_at=time.time())
 
 
-def refresh() -> None:
-    """Load YouTube Music headless in the relay's profile so Google renews the sign-in."""
+def refresh(inject: bool = True) -> None:
+    """Load YouTube Music headless in the relay's profile so Google renews the sign-in. Without
+    inject, the profile's own Google sign-in mints fresh YouTube cookies (how a signed-out jar
+    recovers by itself, e.g. after the computer was offline and missed a renewal)."""
     if not _chrome_lock.acquire(blocking=False):
         return
     proc = None
@@ -346,7 +348,7 @@ def refresh() -> None:
             return
         cdp = CDP(REFRESH_PORT)
         try:
-            jar = load_jar()
+            jar = load_jar() if inject else None
             if jar:
                 cdp.call("Storage.setCookies", {"cookies": _full_cookies(jar)})
             cdp.call("Target.createTarget", {"url": "https://music.youtube.com/"})
@@ -375,10 +377,19 @@ def refresh() -> None:
         _chrome_lock.release()
 
 
+RECOVER_EVERY = 1800   # seconds between tries to recover a signed-out jar from the profile
+
+
 def keepalive() -> dict:
     rotate()
     if state["signin"] == "signed_in" and time.time() - (state["refreshed_at"] or 0) > REFRESH_EVERY:
         refresh()
+    elif (state["signin"] == "needs_signin" and state.get("signin_error") == "signed out by Google"
+          and time.time() - state.get("recover_at", 0) > RECOVER_EVERY):
+        state["recover_at"] = time.time()
+        refresh(inject=False)
+        if state["signin"] == "signed_in":
+            state["signin_error"] = None
     return {"ok": True, **state}
 
 
