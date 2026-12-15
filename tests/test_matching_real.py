@@ -119,3 +119,25 @@ def test_review_candidates_keep_their_order():
     src = T("Attention", "Charlie Puth", 211)
     plain, acoustic = T("Attention", "Charlie Puth", 232), T("Attention (Acoustic)", "Charlie Puth", 207)
     assert m.REVIEW <= m.score(src, acoustic) < m.score(src, plain) < m.AUTO
+
+
+def test_same_label_wins_a_tie(monkeypatch):
+    """Bilionera - Radio Edit: the Radio Edit, not the plain or a DJ remix."""
+    import sqlite3
+    from musicsync import db
+    con = sqlite3.connect(":memory:"); con.row_factory = sqlite3.Row
+    db.init(con) if hasattr(db, "init") else None
+    src = {"id": "s1", "title": "Bilionera - Radio Edit", "artists": ["Otilia"], "duration_ms": 185000}
+
+    class Y:
+        def local_candidates(self, s): return []
+        def search_songs(self, q, limit=10, kind="songs"):
+            return [{"id": "plain", "title": "Bilionera", "artists": ["Otilia"], "duration_ms": 186000, "extra": {"video_type": "MUSIC_VIDEO_TYPE_ATV"}},
+                    {"id": "radio", "title": "Bilionera (Radio Edit)", "artists": ["Otilia"], "duration_ms": 186000, "extra": {"video_type": "MUSIC_VIDEO_TYPE_ATV"}},
+                    {"id": "dj", "title": "Bilionera (Robber DJ Remix)", "artists": ["Otilia"], "duration_ms": 165000}]
+    saved = {}
+    monkeypatch.setattr(m, "cached", lambda *a: None)
+    monkeypatch.setattr(m, "known_pair", lambda *a: None)
+    monkeypatch.setattr(m, "save", lambda con, fs, sid, best, conf, status, cands, method="search": saved.update(best=best["id"] if best else None))
+    monkeypatch.setattr(m.db, "upsert_track", lambda *a: None)
+    assert m.find(None, "spotify", src, None, Y()) == ("radio", "ok")

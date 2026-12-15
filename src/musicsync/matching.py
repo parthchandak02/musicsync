@@ -130,6 +130,11 @@ def _artists(names) -> set[str]:
     return out
 
 
+def _flat(title) -> str:
+    """Letters and digits only: "Dilli-6" and "Dilli - 6" are the same, "(Radio Edit)" is kept."""
+    return "".join(ch for ch in _fold(title or "").lower() if unicodedata.category(ch)[0] in "LNM")
+
+
 def _latin(names) -> bool:
     return all(not (c.isalpha() and ord(c) > 0x24F) for n in names for c in n)
 
@@ -171,8 +176,7 @@ def score(src: dict, cand: dict) -> float:
         return 0.0
     if bool(_KARAOKE.search(_text(cand))) != bool(_KARAOKE.search(_text(src))):
         return 0.3   # a tribute or karaoke recording is only ever the same as another one
-    flat = lambda x: "".join(ch for ch in _fold(x or "").lower() if unicodedata.category(ch)[0] in "LNM")
-    if flat(src.get("title")) == flat(cand.get("title")):   # "Dilli-6" / "Dilli - 6"
+    if _flat(src.get("title")) == _flat(cand.get("title")):   # "Dilli-6" / "Dilli - 6"
         c1, v1, c2, v2 = c1, v1, c1, v1
     a = artist_match(_side_artists(src, names), _side_artists(cand, names))
     d1, d2 = src.get("duration_ms"), cand.get("duration_ms")
@@ -301,7 +305,8 @@ def find(con, from_service: str, src: dict, sp, ytm):
         seen.add(cand["id"])
         db.upsert_track(con, other_service, cand)
         scored.append((cand, score(src, cand)))
-    scored.sort(key=lambda x: (-x[1], -_official(x[0])))
+    full = _flat(src["title"])   # ties: the same label ("Radio Edit") first, then YouTube Music's own song
+    scored.sort(key=lambda x: (-x[1], -SequenceMatcher(None, full, _flat(x[0]["title"])).ratio(), -_official(x[0])))
     scored = [x for x in scored if x[1] >= REVIEW]   # other songs are never offered
     if scored and scored[0][1] >= AUTO:
         best, conf = scored[0]
