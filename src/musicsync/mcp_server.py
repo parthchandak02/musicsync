@@ -319,10 +319,19 @@ def search_music(query: str, service: Literal["both", "spotify", "ytm"] = "both"
         cond = " AND ".join(["lower(t.title || ' ' || t.artists || ' ' || COALESCE(t.album,'')) LIKE ?"] * len(words))
         rows = con.execute(f"""SELECT t.*, (l.removed_at IS NULL AND l.track_id IS NOT NULL) liked FROM tracks t
                                LEFT JOIN likes l ON l.service=t.service AND l.track_id=t.service_id
-                               WHERE t.service IN ({','.join('?' * len(svcs))}) AND {cond}
-                               ORDER BY liked DESC, t.first_seen DESC LIMIT ?""",
-                           (*svcs, *[f"%{w}%" for w in words], limit * len(svcs))).fetchall()
-        for r in rows:
+                               WHERE t.service IN ({','.join('?' * len(svcs))}) AND {cond} LIMIT 500""",
+                           (*svcs, *[f"%{w}%" for w in words])).fetchall()
+
+        def rank(r):
+            """Title and artist both named in the query first, then the person's likes, then real releases."""
+            title, artists = r["title"].lower(), r["artists"].lower()
+            both = any(w in title for w in words) and any(w in artists for w in words)
+            return (not both, not r["liked"], r["album"] is None, -len(set(title.split()) & set(words)), r["first_seen"])
+        per: dict[str, int] = {}
+        for r in sorted(rows, key=rank):
+            if per.get(r["service"], 0) >= limit:
+                continue
+            per[r["service"]] = per.get(r["service"], 0) + 1
             t = dict(r) | {"id": r["service_id"], "artists": json.loads(r["artists"])}
             out["library"].append(show(r["service"], t, liked=bool(r["liked"])))
         notes = []
