@@ -608,7 +608,7 @@ def test_review_count_shows_all_waiting_songs(app):
     c, m = app
     connect_both(m.db)
     for i in range(210):
-        add_review(m, sid=f"r{i}", n_cands=1)
+        add_review(m, sid=f"r{i}", n_cands=1, title=f"Song number {i}")
     assert "210 songs to check" in c.get("/").text
     assert "210 songs" in c.get("/review").text
 
@@ -1131,3 +1131,18 @@ def test_health_reports_last_real_sync(app):
     rid = add_run(m.db, status="error", error="x")
     j = c.get("/api/health").json()
     assert j["ok"] is True and j["last_sync"]["status"] == "error"
+
+
+def test_review_one_card_for_a_song_liked_twice(app):
+    c, m = app
+    with m.db.db() as con:
+        for sid, ms in (("a1", 211000), ("a2", 208000)):
+            m.db.upsert_track(con, "spotify", {"id": sid, "title": "Attention", "artists": ["Charlie Puth"], "duration_ms": ms})
+            cands = [{"id": "v1", "title": "Attention", "artists": ["Charlie Puth"], "duration_ms": 232000, "score": 0.79}]
+            con.execute("INSERT INTO track_matches VALUES (?,?,?,?,?,?,?,?,?)",
+                        (sid, None, 0.79, "search", "review", "spotify", sid, json.dumps(cands), time.time()))
+    html = c.get("/review").text
+    assert html.count('name="choice" value="v1"') == 1 and "1 song" in html
+    c.post("/review", data={"from_service": "spotify", "source_id": "a1", "also": ["a2"], "choice": "v1"})
+    with m.db.db() as con:
+        assert {r[0] for r in con.execute("SELECT status FROM track_matches WHERE source_id IN ('a1','a2')")} == {"ok"}

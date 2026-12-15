@@ -264,6 +264,16 @@ def _uniq_songs(tracks) -> list[dict]:
     return out
 
 
+def _merge(*lists) -> list[dict]:
+    seen, out = set(), []
+    for lst in lists:
+        for t in lst:
+            if t["id"] not in seen:
+                seen.add(t["id"])
+                out.append(t)
+    return out
+
+
 def norm(t: dict) -> dict | None:
     """A ytmusicapi result (browser headers) as a song."""
     vid = t.get("videoId")
@@ -538,7 +548,8 @@ class YTM:
                 self._hdr = None
         if self._hdr is not None:
             try:
-                return [n for n in (norm(r) for r in self._hdr.search(q, filter=kind, limit=limit)) if n]
+                found = [n for n in (norm(r) for r in self._hdr.search(q, filter=kind, limit=limit)) if n]
+                return _merge(self._signed_out_search(q, kind, limit), found)
             except Exception as e:  # noqa: BLE001 - fall back to the official search
                 self._inner_failed(e, "search")
                 self._hdr = None
@@ -550,6 +561,21 @@ class YTM:
                                                     "maxResults": limit})
         ids = [i["id"]["videoId"] for i in j.get("items", []) if i.get("id", {}).get("videoId")]
         return self._details(ids)
+
+    def _signed_out_search(self, q: str, kind: str, limit: int) -> list[dict]:
+        """The same search as a signed-out visitor, through the relay. A signed-in search is
+        personalised and can leave out the artist's own song (Dec 15: "Attention Charlie Puth"
+        signed in listed Bryson Tiller, The Weeknd and a sound-alike, but not Charlie Puth)."""
+        from . import relay
+        if not relay.configured():
+            return []
+        try:
+            if getattr(self, "_anon", None) is None:
+                from ytmusicapi import YTMusic
+                self._anon = YTMusic(requests_session=relay.session())
+            return [n for n in (norm(r) for r in self._anon.search(q, filter=kind, limit=limit)) if n]
+        except Exception:  # noqa: BLE001 - the signed-in results still count
+            return []
 
     # --- writes: free through the relay when signed in, else the Data API (quota) -----------
     @property

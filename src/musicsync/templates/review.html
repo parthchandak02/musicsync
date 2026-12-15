@@ -8,7 +8,7 @@
 <span class="grow"><b>{{ r.src.title }}</b><small>{{ r.src.artists|join(', ') }}{% if r.src.duration_ms %} · {{ (r.src.duration_ms//60000) }}:{{ '%02d' % ((r.src.duration_ms//1000)%60) }}{% endif %}</small></span></div>
 <p class="rv-ask">Which one on {{ 'YouTube Music' if to == 'ytm' else 'Spotify' }}?</p>
 <form method="post" action="/review">
-<input type="hidden" name="from_service" value="{{ r.m.from_service }}"><input type="hidden" name="source_id" value="{{ r.m.source_id }}">
+<input type="hidden" name="from_service" value="{{ r.m.from_service }}"><input type="hidden" name="source_id" value="{{ r.m.source_id }}">{% for a in r.also %}<input type="hidden" name="also" value="{{ a }}">{% endfor %}
 <ul class="rows">
 {% for c in r.cands %}<li><span class="badge">{{ art(c.extra|cover or track_image(to, c.id), c.title, 'sm') }}<span class="svc {{ 'yt' if src_svc == 'sp' else 'sp' }}"></span></span><span class="grow"><b>{{ c.title }}</b><small>{{ c.artists|join(', ') }}{% if c.duration_ms %} · {{ (c.duration_ms//60000) }}:{{ '%02d' % ((c.duration_ms//1000)%60) }}{% endif %}</small></span>
 <button class="btn" name="choice" value="{{ c.id }}">{{ icon('check') }}Use</button></li>{% endfor %}

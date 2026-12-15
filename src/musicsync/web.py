@@ -389,9 +389,30 @@ def review_page():
                     if k not in seen:
                         seen.add(k)
                         cands.append({**c, "artists": db.uniq(c.get("artists"))})
-                rows.append({"m": dict(r), "src": src, "cands": cands[:3]})
-        total = _review_count(con)
+                rows.append({"m": dict(r), "src": src, "cands": cands, "also": []})
+        rows = _merge_same_song(rows)
+        for row in rows:
+            row["cands"] = row["cands"][:3]
+        total = _review_count(con) - sum(len(r["also"]) for r in rows)   # a song liked twice is one card
     return page("review.html", rows=rows, total=total, nav="review")
+
+
+def _merge_same_song(rows: list[dict]) -> list[dict]:
+    """One card for a song liked twice (a single and its album copy, a few seconds apart): the
+    choice is applied to every copy."""
+    out = []
+    for row in rows:
+        s = row["src"]
+        key = (row["m"]["from_service"], matching.split(s["title"])[0], tuple(sorted(matching._artists(s["artists"]))))
+        twin = next((o for o in out if o["key"] == key and abs((o["src"].get("duration_ms") or 0) - (s.get("duration_ms") or 0)) <= 5000), None)
+        if twin:
+            twin["also"].append(row["m"]["source_id"])
+            have = {c["id"] for c in twin["cands"]}
+            twin["cands"] += [c for c in row["cands"] if c["id"] not in have]
+            twin["cands"].sort(key=lambda c: -matching.score(twin["src"], c))
+        else:
+            out.append({**row, "key": key})
+    return out
 
 
 def _review_count(con) -> int:
@@ -400,15 +421,18 @@ def _review_count(con) -> int:
 
 
 @app.post("/review")
-def review_decide(from_service: str = Form(...), source_id: str = Form(...), choice: str = Form("")):
+def review_decide(from_service: str = Form(...), source_id: str = Form(...), choice: str = Form(""),
+                  also: list[str] = Form([])):
     with db.db() as con:
-        r = matching.cached(con, from_service, source_id)
-        if not r or r["status"] != "review":
+        rows = [r for r in (matching.cached(con, from_service, sid) for sid in [source_id, *also[:5]])
+                if r and r["status"] == "review"]
+        if not rows:
             return RedirectResponse("/review", status_code=303)
-        offered = {c.get("id") for c in json.loads(r["candidates"] or "[]")}
+        offered = {c.get("id") for r in rows for c in json.loads(r["candidates"] or "[]")}
         if choice and choice not in offered:
             raise HTTPException(400, "Pick one of the songs shown.")
-        matching.resolve(con, from_service, source_id, choice or None)
+        for r in rows:   # the same song liked twice: one choice for both copies
+            matching.resolve(con, from_service, r["source_id"], choice or None)
     return RedirectResponse("/review", status_code=303)
 
 
