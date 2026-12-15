@@ -63,11 +63,12 @@ def test_same_song_written_differently_still_matches():
     assert auto(T("Just Can’t Get Enough", "Black Eyed Peas", 219), T("Just Can’t Get Enough", "The Black Eyed Peas", 220))
     assert auto(T("Hey Ya !", ["Clinton Cerejo", "Shankar Mahadevan"], 254), T("Hey Ya !", "Clinton Cerejo | Shankar Mahadevan | Loy Mendonsa", 255))
     assert auto(T("Bin Tere (Reprise)", "Vishal & Shekhar", 221), T("Bin Tere - Reprise", ["Vishal-Shekhar", "Shekhar Ravjiani"], 220))
-    assert auto(T("Paradise", "Wild Nothing", 330), T('Wild Nothing - "Paradise" (Official Music Video)', "Pitchfork", 329))
+    assert shown(T("Paradise", "Wild Nothing", 330), T('Wild Nothing - "Paradise" (Official Music Video)', "Pitchfork", 329))
     assert auto(T("Ji Huzoor", "Sparsh", 167), T("Ji Huzoor", "Sparsh Shrivastava", 166))
     assert auto(T("Dilli-6", ["Blaaze", "Benny Dayal"], 215), T("Dilli - 6", ["Benny Dayal", "A.R. Rahman"], 214))
     assert auto(T("Delorean", "Mi$HNRZ", 188), T("Delorean", "MiSHNRZ", 189))
     assert auto(T("Machayenge", "Emiway Bantai", 181), T("EMIWAY- MACHAYENGE  (PROD BY.TONY JAMES)", "Emiway Bantai", 181))
+    assert not shown(T("Body On My", "Loud Luxury", 192), T("Loud Luxury - Body Ft. Brando {Slowed & Reverbed}", "Cozmic 24", 230))
 
 
 def test_another_version_or_length_goes_to_review():
@@ -97,4 +98,5 @@ def test_official_upload_beats_a_lyrics_channel():
     mj = T("Beat It", "Michael Jackson", 258)
     official = T("Beat It", "Michael Jackson", 259)
     lyrics = T("Michael Jackson - Beat It (Lyrics)", "Music Lyrics channel", 258)
-    assert auto(mj, lyrics) and m.score(mj, official) > m.score(mj, lyrics)
+    assert auto(mj, official) and shown(mj, lyrics) and not auto(mj, lyrics)
+    assert not shown(T("There's Nothing Holdin' Me Back", "Shawn Mendes", 199), T("There′s Nothing Holdin′ Me Back", ["박지환"], 210))

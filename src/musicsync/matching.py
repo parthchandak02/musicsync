@@ -53,7 +53,7 @@ _NEUTRAL = re.compile(
     r"remaster|feat\.?|\bft\.?|featuring|\bwith\b|\bfrom\b|\bprod\b|official|\baudio\b|\bvideo\b|lyric|visuali[sz]er|"
     r"explicit|\bclean\b|radio edit|single version|album version|original mix|original version|\bmono\b|\bstereo\b|"
     r"bonus track|deluxe|\bhd\b|\bhq\b|\b4k\b|\bmv\b|\bost\b|soundtrack", re.I)
-_PARTS = re.compile(r"[\(\[]([^\)\]]*)[\)\]]")
+_PARTS = re.compile(r"[\(\[\{]([^\)\]\}]*)[\)\]\}]")
 _DASHES = re.compile(r"\s*[-\u2013\u2014]\s+|\s+[-\u2013\u2014]\s*|\s*\|\s*|\s+//\s+")
 _TAIL = re.compile(r"\s+(reprise|remix|acoustic|unplugged|live|instrumental|extended|extended mix|slowed|reverb|lofi)$")
 TITLE_GATE = 0.85   # core titles at least this alike, or it is another song
@@ -186,7 +186,7 @@ def score(src: dict, cand: dict) -> float:
         return REVIEW
     if a == 0.0:
         return 0.45
-    if a is None and _latin(names) and not (v1 == v2 and (diff is None or diff <= 3)):
+    if a is None and not (v1 == v2 and (diff is None or diff <= 3)):
         return 0.45   # no artist named at all ("Stayin Alive (128 Bpm)"): only a twin is worth asking about
     if a == 0.5:   # one name inside the other: the same artist only when the length agrees too
         if diff is None or diff > DUR_AUTO:
@@ -201,7 +201,7 @@ def score(src: dict, cand: dict) -> float:
     else:
         auto = t >= 0.95 and same_version and (diff is None or diff <= DUR_AUTO)
     if a and artist_match(src.get("artists") or [], cand.get("artists") or []) in (0.0, None):
-        total -= 0.03   # the artist only appears in an uploader's "Artist - Title": the official upload wins
+        auto = False   # someone else's upload ("Bee Gees - Stayin' Alive (Lyrics)" by a lyrics channel): ask
     total = max(total, AUTO) if auto else min(max(total, REVIEW), AUTO - 0.01)
     return round(total, 3)
 
