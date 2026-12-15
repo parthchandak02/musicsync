@@ -384,6 +384,8 @@ def review_page():
                 seen, cands = set(), []
                 for c in json.loads(r["candidates"] or "[]"):   # same song listed twice by the search: show once
                     k = (matching.clean(c.get("title", "")), tuple(sorted(matching.clean(a) for a in db.uniq(c.get("artists")))))
+                    if matching.score(src, c) < matching.REVIEW:   # another song or artist: never offered
+                        continue
                     if k not in seen:
                         seen.add(k)
                         cands.append({**c, "artists": db.uniq(c.get("artists"))})

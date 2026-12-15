@@ -271,10 +271,13 @@ def norm(t: dict) -> dict | None:
         return None
     album = t.get("album") or {}
     dur = t.get("duration_seconds")
+    thumbs = [x for x in (t.get("thumbnails") or []) if isinstance(x, dict) and str(x.get("url", "")).startswith("https://")]
+    img = max(thumbs, key=lambda x: x.get("width") or 0)["url"] if thumbs else None
     return {"id": vid, "title": t.get("title") or "",
             "artists": db.uniq(a.get("name") for a in (t.get("artists") or [])),
             "album": album.get("name") if isinstance(album, dict) else None,
-            "duration_ms": int(dur * 1000) if dur else None, "extra": {"video_type": t.get("videoType")}}
+            "duration_ms": int(dur * 1000) if dur else None,
+            "extra": {k: x for k, x in {"video_type": t.get("videoType"), "image": img}.items() if x}}
 
 
 # --- optional browser headers -----------------------------------------------------------------
@@ -518,7 +521,12 @@ class YTM:
             cands.update(self._index.get(k, {}))
         return list(cands.values())
 
-    def search_songs(self, q: str, limit=10):
+    @property
+    def cheap_search(self) -> bool:
+        """Searches go through the Mac (no allowance used), so a song may get a few."""
+        return getattr(self, "_hdr", None) is not None
+
+    def search_songs(self, q: str, limit=10, kind="songs"):
         if self.preview:
             raise SearchSkipped("previews don't search")
         self._maybe_retry_relay()
@@ -530,10 +538,12 @@ class YTM:
                 self._hdr = None
         if self._hdr is not None:
             try:
-                return [n for n in (norm(r) for r in self._hdr.search(q, filter="songs", limit=limit)) if n]
+                return [n for n in (norm(r) for r in self._hdr.search(q, filter=kind, limit=limit)) if n]
             except Exception as e:  # noqa: BLE001 - fall back to the official search
                 self._inner_failed(e, "search")
                 self._hdr = None
+        if kind != "songs":
+            return []
         if not self.allow_search:
             raise SearchSkipped("no YouTube searches in this pass")
         j = self.api.call("GET", "search", SEARCH, {"part": "id", "q": q, "type": "video", "videoCategoryId": "10",

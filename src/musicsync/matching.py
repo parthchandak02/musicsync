@@ -1,7 +1,7 @@
 """Find the same song on the other service.
 
-Score = title similarity (after stripping "Remastered", "feat." and the like) + artist overlap +
-duration closeness. Spotify -> YTM looks in your own YouTube Music library first, then searches
+A candidate must have the same core title (versions like "Extended Mix" split off) and a shared
+artist; the version and length then decide between auto-matching and asking. Spotify -> YTM looks in your own YouTube Music library first, then searches
 YouTube (YTM has no ISRC); YTM -> Spotify searches with ISRC and track:/artist: filters. Results are cached in track_matches, so each song is only
 searched once; low scores go to the review list instead of being added."""
 from __future__ import annotations
@@ -43,63 +43,160 @@ def clean(s: str) -> str:
 
 
 # a sing-along or sound-alike recording of someone else's song
-_KARAOKE = re.compile(r"karaoke|in the style of|made famous by|originally performed|tribute to", re.I)
+_KARAOKE = re.compile(r"karaoke|in the style of|made famous by|originally performed|tribute|\bcovers?\b|\bwe love\b|lullab|string quartet", re.I)
 
-# words that make a different recording of the same song
+# words that make a different recording of the same song (kept for callers that check a title alone)
 _VARIANT = re.compile(r"\b(remix|mix|live|acoustic|unplugged|lofi|lo fi|slowed|reverb|sped up|instrumental|karaoke|cover|mashup|reprise|version)\b")
 
-
-def _sim(a: str, b: str) -> float:
-    a, b = clean(a), clean(b)
-    if not a or not b:
-        return 0.0
-    if a == b:
-        return 1.0
-    r = SequenceMatcher(None, a, b).ratio()
-    if f" {a} " in f" {b} " or f" {b} " in f" {a} ":   # whole words only: "love" is not in "lovely"
-        r = max(r, 0.9)
-    if set(_VARIANT.findall(a)) != set(_VARIANT.findall(b)):   # a remix is not the original
-        r = min(r, 0.6)
-    return r
+# bracket or dash parts that name no different recording: the same song, labelled differently
+_NEUTRAL = re.compile(
+    r"remaster|feat\.?|\bft\.?|featuring|\bwith\b|\bfrom\b|\bprod\b|official|\baudio\b|\bvideo\b|lyric|visuali[sz]er|"
+    r"explicit|\bclean\b|radio edit|single version|album version|original mix|original version|\bmono\b|\bstereo\b|"
+    r"bonus track|deluxe|\bhd\b|\bhq\b|\b4k\b|\bmv\b|\bost\b|soundtrack", re.I)
+_PARTS = re.compile(r"[\(\[]([^\)\]]*)[\)\]]")
+_DASHES = re.compile(r"\s*[-\u2013\u2014]\s+|\s+[-\u2013\u2014]\s*|\s*\|\s*|\s+//\s+")
+_TAIL = re.compile(r"\s+(reprise|remix|acoustic|unplugged|live|instrumental|extended|extended mix|slowed|reverb|lofi)$")
+TITLE_GATE = 0.85   # core titles at least this alike, or it is another song
+DUR_AUTO = 10       # seconds: further apart than this, a person decides
 
 
-_JOIN = re.compile(r"\s*(?:,|&| x | and | feat\.? | ft\.? )\s*", re.I)
+_VERSION_WORD = re.compile(r"\b(remix|remixed|mix|live|acoustic|unplugged|lofi|lo fi|slowed|reverb|sped up|instrumental|"
+                           r"reprise|reprised|extended|cover|karaoke|mashup|duet|female|male|short|demo|8d|bpm)\b", re.I)
+
+
+def _prefix_artist(bits: list[str], names: set[str]) -> bool:
+    """Is the first dash part of a video title its artist ("Wild Nothing - Paradise")?"""
+    if len(bits) < 2 or not names:
+        return False
+    first = _FEAT.sub("", bits[0])
+    b0 = clean(first)
+    return bool(b0) and (b0 in names or _artists([first]) <= names or any(f" {b0} " in f" {n} " for n in names))
+
+
+def split(title: str, artists=()) -> tuple[str, frozenset]:
+    """("Are You with Me - Extended Mix") -> ("are you with me", {"extended mix"}): the song's own
+    name, and what makes this recording different (remix, live, extended…). Labels that change
+    nothing (Remastered, feat. X, From "Film", Radio Edit, Official Video) are dropped; a video's
+    "Artist - Title" loses its artist when `artists` names it."""
+    t = _fold(title or "")
+    parts = _PARTS.findall(t)
+    t = _PARTS.sub(" ", t)
+    bits = [b for b in _DASHES.split(t) if b.strip()] or [""]
+    names = _artists(artists)
+    if _prefix_artist(bits, names):
+        bits = bits[1:]
+    core, parts = bits[0], parts + bits[1:]
+    core = clean(_FEAT.sub("", core).replace("&", " and "))
+    core = re.sub(r"\btitle track\b", " ", core).strip()
+    for n in sorted(names, key=len, reverse=True):   # "LOCK SIDHU MOOSE WALA" -> "lock"
+        if core.endswith(" " + n):
+            core = core[: -len(n) - 1].strip()
+    tail = _TAIL.search(core)                     # "Khaare Raste Reprise"
+    if tail and tail.start() > 0:
+        core, parts = core[:tail.start()].strip(), parts + [tail.group(1)]
+    version = set()
+    for part in parts:
+        if not part.strip():
+            continue
+        if not _VERSION_WORD.search(part) and (_NEUTRAL.search(part) or re.search(r"title track", part, re.I)):
+            continue
+        v = clean(part)
+        v = re.sub(r"\b(version|the|official|audio|video|music|lyrics?|feat|ft|prod|by)\b", " ", v)
+        v = re.sub(r"\s+", " ", v).strip()
+        if v:
+            version.add(v)
+    return core, frozenset(version)
+
+
+def _side_artists(t: dict, names) -> list[str]:
+    """A track's artists, plus the "Artist" of an "Artist - Title" video title."""
+    bits = [b for b in _DASHES.split(_PARTS.sub(" ", _fold(t.get("title") or ""))) if b.strip()]
+    extra = [_FEAT.sub("", bits[0])] if _prefix_artist(bits, _artists(names)) else []
+    return list(t.get("artists") or []) + extra
+
+
+_JOIN = re.compile(r"\s*(?:,|&|\||/| x | and | vs\.? | feat\.? | ft\.? |(?<=\w)-(?=\w)| - )\s*", re.I)
 
 
 def _artists(names) -> set[str]:
-    """"Yashraj, Burrah & Dropped Out" and ["Yashraj", "Burrah"] should overlap."""
-    return {clean(p) for n in names for p in _JOIN.split(n or "")} - {""}
+    """"Yashraj, Burrah & Dropped Out" and ["Yashraj", "Burrah"] should overlap; "The Black Eyed
+    Peas" is "Black Eyed Peas"."""
+    out = set()
+    for n in names:
+        for p in _JOIN.split(n or ""):
+            p = re.sub(r"^the\s+|\s+the$", "", clean(p.replace("$", "s")))   # "Mi$HNRZ"
+            if p:
+                out.add(p)
+    return out
+
+
+def _latin(names) -> bool:
+    return all(not (c.isalpha() and ord(c) > 0x24F) for n in names for c in n)
+
+
+def artist_match(src_names, cand_names) -> float | None:
+    """1 = a shared artist, 0.9 = the same name spelled a little differently, 0.5 = one name inside
+    the other ("Sparsh" / "Sparsh Shrivastava", but also "Gemini" / "Gemini Haze"), 0 = someone
+    else, None = can't tell (no artist given, or written in another script)."""
+    sa, ca = _artists(src_names), _artists(cand_names)
+    if not sa or not ca or not _latin(sa | ca):
+        return None
+    if sa & ca:
+        return 1.0
+    for a in sa:
+        for b in ca:   # "Gemini" and "Gemini Haze" are different artists: same number of words only
+            if len(a.split()) == len(b.split()) and SequenceMatcher(None, a, b).ratio() >= 0.9:
+                return 0.9
+    if SequenceMatcher(None, " ".join(sorted(sa)), " ".join(sorted(ca))).ratio() >= 0.9:
+        return 0.9
+    if any(f" {a} " in f" {b} " or f" {b} " in f" {a} " for a in sa for b in ca):
+        return 0.5
+    return 0.0
+
+
+def _text(t: dict) -> str:
+    return (t.get("title") or "") + " " + " ".join(t.get("artists") or [])
 
 
 def score(src: dict, cand: dict) -> float:
-    title = _sim(src["title"], cand["title"])
-    sa = _artists(src["artists"])
-    ca = _artists(cand["artists"])
-    stranger = False   # no artist in common, both written in Latin letters: someone else's recording
-    if sa and ca:
-        overlap = len(sa & ca) / min(len(sa), len(ca))
-        if not overlap:  # names can be joined differently ("A & B" vs ["A","B"])
-            overlap = max(_sim(" ".join(sorted(sa)), " ".join(sorted(ca))), 0.0)
-            stranger = overlap <= 0.7 and all(a.isascii() for a in sa | ca)
-            overlap = overlap if overlap > 0.7 else overlap * 0.5
-    else:
-        overlap = 0.5
+    """At least AUTO: the same recording (title, artist and version agree; length within 10 s).
+    REVIEW to AUTO: the same song and artist but a person decides (another version or length).
+    Below REVIEW: another song, another artist, or a karaoke or cover version - never shown."""
+    if src.get("isrc") and src.get("isrc") == cand.get("isrc"):
+        return 1.0
+    names = list(src.get("artists") or []) + list(cand.get("artists") or [])
+    c1, v1 = split(src.get("title"), names)
+    c2, v2 = split(cand.get("title"), names)
+    if not c1 or not c2:
+        return 0.0
+    if _KARAOKE.search(_text(cand)) and not _KARAOKE.search(_text(src)):
+        return 0.3
+    if clean(src.get("title")) == clean(cand.get("title")):   # "Dilli-6" / "Dilli - 6"
+        c1, v1, c2, v2 = c1, v1, c1, v1
+    a = artist_match(_side_artists(src, names), _side_artists(cand, names))
     d1, d2 = src.get("duration_ms"), cand.get("duration_ms")
-    if d1 and d2:
-        diff = abs(d1 - d2) / 1000
-        dur = 1.0 if diff <= 3 else 0.8 if diff <= 8 else 0.4 if diff <= 20 else 0.0
+    diff = abs(d1 - d2) / 1000 if d1 and d2 else None
+    t = 1.0 if c1 == c2 else SequenceMatcher(None, c1, c2).ratio()
+    if t < TITLE_GATE:
+        inside = f" {c1} " in f" {c2} " or f" {c2} " in f" {c1} "   # "Itni Si Baat" / "Itni Si Baat Hain"
+        if not (inside and a and a >= 0.9 and diff is not None and diff <= 3 and v1 == v2):
+            return round(0.4 * t, 3)
+        return REVIEW
+    if a == 0.0:
+        return 0.45
+    if a == 0.5:   # one name inside the other: the same artist only when the length agrees too
+        if diff is None or diff > DUR_AUTO:
+            return 0.45
+        if not (t == 1.0 and v1 == v2 and diff <= 3):
+            return REVIEW
+    dur = 0.6 if diff is None else 1.0 if diff <= 3 else 0.8 if diff <= DUR_AUTO else 0.3 if diff <= 30 else 0.0
+    same_version = v1 == v2
+    total = 0.5 * t + 0.3 * (0.7 if a is None else a) + 0.1 * same_version + 0.1 * dur
+    if a is None:   # no artist to compare: only an exact title, version and length is taken as is
+        auto = t == 1.0 and same_version and diff is not None and diff <= 3
     else:
-        dur = 0.6
-    total = 0.5 * title + 0.35 * overlap + 0.15 * dur
-    if stranger:   # a cover by another artist is not worth asking about
-        total = min(total, REVIEW - 0.05)
-    cand_text = cand["title"] + " " + " ".join(cand.get("artists") or [])
-    if _KARAOKE.search(cand_text) and not _KARAOKE.search(src["title"] + " " + " ".join(src.get("artists") or [])):
-        total = min(total, REVIEW - 0.1)
-    if title < 0.7:  # a different song by the same artist must never pass
-        total = min(total, title * 0.8)
-    elif title < 0.9:  # close but not the same title ("Love" / "Lovely"): a person decides
-        total = min(total, title)
+        auto = t >= 0.95 and same_version and (diff is None or diff <= DUR_AUTO)
+    total = max(total, AUTO) if auto else min(max(total, REVIEW), AUTO - 0.01)
     return round(total, 3)
 
 
@@ -160,7 +257,14 @@ def find(con, from_service: str, src: dict, sp, ytm):
             save(con, from_service, src["id"], local[0][0], local[0][1], "ok", local, method="library")
             return local[0][0]["id"], "ok"
         cands += [c for c, _ in local[:5]]
-        cands += ytm.search_songs(f"{src['title']} {artist}", limit=10)  # may raise QuotaOut: caller retries tomorrow
+        q = f"{src['title']} {artist}".strip()
+        cands += ytm.search_songs(q, limit=10)  # may raise QuotaOut: caller retries tomorrow
+        if getattr(ytm, "cheap_search", False):   # searches through the Mac cost nothing: look wider
+            core = f"{split(src['title'])[0]} {artist}".strip()
+            if not _passes(src, cands, AUTO) and core.lower() != q.lower():
+                cands += ytm.search_songs(core, limit=10)        # "Are You with Me" for its Extended Mix
+            if not _passes(src, cands, REVIEW):
+                cands += ytm.search_songs(q, limit=10, kind="videos")   # songs only on YouTube as a video
     else:
         # songs Spotify already gave us (your library, playlists, earlier searches) first: free
         hit, local = find_local(con, src, sp)
@@ -169,11 +273,11 @@ def find(con, from_service: str, src: dict, sp, ytm):
         cands += [c for c, _ in local[:5]]
         if src.get("isrc"):
             cands += sp.search_tracks(f"isrc:{src['isrc']}", limit=5)
-        t = clean(src["title"]).replace('"', "")
+        t = split(src["title"])[0].replace('"', "") or clean(src["title"]).replace('"', "")
         found = sp.search_tracks(f'track:"{t}" artist:"{artist}"' if artist else f'track:"{t}"', limit=10)
         cands += found
-        if not found:
-            cands += sp.search_tracks(f"{t} {artist}", limit=10)
+        if not _passes(src, cands, REVIEW):
+            cands += sp.search_tracks(f"{t} {artist}".strip(), limit=10)
 
     other_service = "ytm" if from_service == "spotify" else "spotify"
     seen, scored = set(), []
@@ -184,6 +288,7 @@ def find(con, from_service: str, src: dict, sp, ytm):
         db.upsert_track(con, other_service, cand)
         scored.append((cand, score(src, cand)))
     scored.sort(key=lambda x: -x[1])
+    scored = [x for x in scored if x[1] >= REVIEW] or scored[:0]   # other songs are never offered
     if scored and scored[0][1] >= AUTO:
         best, conf = scored[0]
         save(con, from_service, src["id"], best, conf, "ok", scored)
@@ -191,8 +296,12 @@ def find(con, from_service: str, src: dict, sp, ytm):
     if scored and scored[0][1] >= REVIEW:
         save(con, from_service, src["id"], scored[0][0], scored[0][1], "review", scored)
         return None, "review"
-    save(con, from_service, src["id"], None, scored[0][1] if scored else 0.0, "none", scored)
+    save(con, from_service, src["id"], None, 0.0, "none", [])   # quietly: looked up again after RETRY_NONE
     return None, "none"
+
+
+def _passes(src, cands, floor) -> bool:
+    return any(score(src, c) >= floor for c in cands)
 
 
 def resolve(con, from_service, source_id, other_id: str | None) -> None:

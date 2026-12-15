@@ -1,0 +1,85 @@
+"""The matcher on real songs from Parth's Review list and library (Dec 2026)."""
+from musicsync import matching as m
+
+
+def T(title, artists, secs=None):
+    return {"id": title, "title": title, "artists": artists if isinstance(artists, list) else [artists],
+            "duration_ms": secs * 1000 if secs else None}
+
+
+def auto(a, b):
+    return m.score(a, b) >= m.AUTO
+
+
+def shown(a, b):     # offered in Review at least
+    return m.score(a, b) >= m.REVIEW
+
+
+def test_split_keeps_the_song_name_and_the_version_apart():
+    assert m.split("Are You with Me - Extended Mix") == ("are you with me", frozenset({"extended mix"}))
+    assert m.split("Are You With Me (Extended Mix)") == ("are you with me", frozenset({"extended mix"}))
+    assert m.split('Tum Hi Ho (From "Aashiqui 2")') == ("tum hi ho", frozenset())
+    assert m.split("Bilionera - Radio Edit") == ("bilionera", frozenset())
+    assert m.split("Khaare Raste Reprise")[1] == frozenset({"reprise"})
+    assert m.split('Wild Nothing - "Paradise" (Official Music Video)', ["Wild Nothing"]) == ("paradise", frozenset())
+
+
+def test_another_song_by_the_same_artist_is_never_offered():
+    src = T("Are You with Me - Extended Mix", "Lost Frequencies", 287)
+    for other in ("You (Extended Mix) (feat. Flynn)", "Crazy (Extended Mix)", "Melody (Extended Mix) (feat. James Blunt)"):
+        assert not shown(src, T(other, "Lost Frequencies", 242))
+    assert auto(src, T("Are You With Me (Extended Mix)", "Lost Frequencies", 288))
+    # the plain mix is the same song in another version: a person decides
+    plain = T("Are You With Me", "Lost Frequencies", 138)
+    assert shown(src, plain) and not auto(src, plain)
+
+
+def test_a_similar_name_is_another_artist():
+    src = T("Blue", "Gemini", 316)
+    assert not shown(src, T("Blue", "Gemini Haze", 376))
+    assert not shown(src, T("Blue Moon", "A.D. The Gemini", 189))
+    assert auto(src, T("Blue", "Gemini", 317))
+    assert not shown(T("Jungle", "Drake", 320), T("City Jungle", "Mr.Drake", 179))
+    assert not shown(T("Want to Want Me", "Jason Derulo", 207), T("I Want You to Want Me", "Jason De'rae", 215))
+    assert not shown(T("Attention", "Charlie Puth", 211), T("Attention", "Charles Poot", 212))
+    assert not shown(T("Bring Me To Life", "Evanescence", 235), T("Bring Me to Life", "Eminescence", 238))
+
+
+def test_other_peoples_recordings_and_medleys():
+    iz = T("Over the Rainbow", "Israel Kamakawiwo'ole", 212)
+    assert auto(iz, T("Over the Rainbow", "Israel Kamakawiwo'ole", 212))
+    assert not shown(iz, T("Over the Rainbow", "Willie Nelson", 216))
+    assert not shown(iz, T("Somewhere over the Rainbow", "FaveAhh", 210))
+    assert not shown(iz, T("Somewhere Over The Rainbow/What A Wonderful World", "Israel Kamakawiwo'ole", 309))
+    mj = T("Beat It", "Michael Jackson", 258)
+    assert not shown(mj, T("Beat It (Christian Rock Version)", "Joel Jackson", 186))
+    assert auto(mj, T("Beat It", "Michael Jackson", 259))
+    ts = T("You Belong With Me", "Taylor Swift", 231)
+    assert not shown(ts, T("You Belong With Me (Taylor Swift Cover)", "Taylor Swift Piano Covers", 164))
+    assert not shown(T("Style", "Taylor Swift", 231), T("Style", "We Love Taylor Swift", 236))
+
+
+def test_same_song_written_differently_still_matches():
+    assert auto(T("Just Can’t Get Enough", "Black Eyed Peas", 219), T("Just Can’t Get Enough", "The Black Eyed Peas", 220))
+    assert auto(T("Hey Ya !", ["Clinton Cerejo", "Shankar Mahadevan"], 254), T("Hey Ya !", "Clinton Cerejo | Shankar Mahadevan | Loy Mendonsa", 255))
+    assert auto(T("Bin Tere (Reprise)", "Vishal & Shekhar", 221), T("Bin Tere - Reprise", ["Vishal-Shekhar", "Shekhar Ravjiani"], 220))
+    assert auto(T("Paradise", "Wild Nothing", 330), T('Wild Nothing - "Paradise" (Official Music Video)', "Pitchfork", 329))
+    assert auto(T("Ji Huzoor", "Sparsh", 167), T("Ji Huzoor", "Sparsh Shrivastava", 166))
+    assert auto(T("Dilli-6", ["Blaaze", "Benny Dayal"], 215), T("Dilli - 6", ["Benny Dayal", "A.R. Rahman"], 214))
+    assert auto(T("Delorean", "Mi$HNRZ", 188), T("Delorean", "MiSHNRZ", 189))
+    assert auto(T("Machayenge", "Emiway Bantai", 181), T("EMIWAY- MACHAYENGE  (PROD BY.TONY JAMES)", "Emiway Bantai", 181))
+
+
+def test_another_version_or_length_goes_to_review():
+    assert not auto(T("Chasing The Sun", "The Wanted", 199), T("Chasing The Sun (Hardwell Extended)", "The Wanted", 316))
+    assert shown(T("Chasing The Sun", "The Wanted", 199), T("Chasing The Sun (Hardwell Extended)", "The Wanted", 316))
+    assert not auto(T("Pal (From \"Monsoon Shootout\")", ["Neeti Mohan"], 221), T("Pal Reprise", ["Neeti Mohan"], 220))
+    assert not auto(T("Paradise - Recorded At AIR Studios, London", "SG Lewis", 292), T("Paradise", "SG Lewis", 192))
+    # a name inside the other: only with a matching length
+    assert shown(T("Itni Si Baat Hain", ["Pritam", "Arijit Singh"], 294), T("Itni Si Baat", "Arijit Singh", 296))
+    assert not shown(T("Jeet", "Ritviz", 184), T("Jeet 2.0", "Ritviz", 230))
+
+
+def test_shorts_and_mashups_are_not_matches():
+    assert not shown(T("Closer", ["The Chainsmokers", "Halsey"], 244), T("Closer #shorts", ["The Chainsmokers x Halsey", "Musix Lyrixx"], 29))
+    assert not shown(T("Soni Soni", ["Darshan Raval"], 176), T("Soni Soni x Akhiyaan Gulaab", ["DJ Anupya", "Darshan Raval"], 182))

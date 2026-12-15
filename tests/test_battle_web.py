@@ -549,7 +549,7 @@ def test_playlists_counts_show_reason_for_dash(app):
 def add_review(m, sid="r1", n_cands=2, title="Channa Mereya"):
     with m.db.db() as con:
         m.db.upsert_track(con, "spotify", {"id": sid, "title": title, "artists": ["Arijit Singh"], "duration_ms": 289000})
-        cands = [{"id": f"{sid}-v{i}", "title": f"{title} ({i})", "artists": ["Pritam"], "duration_ms": 250000 + i, "score": 0.7}
+        cands = [{"id": f"{sid}-v{i}", "title": f"{title} ({i})", "artists": ["Pritam", "Arijit Singh"], "duration_ms": 250000 + i, "score": 0.7}
                  for i in range(n_cands)]
         con.execute("INSERT INTO track_matches VALUES (?,?,?,?,?,?,?,?,?)",
                     (sid, None, 0.7, "search", "review", "spotify", sid, json.dumps(cands), time.time()))
