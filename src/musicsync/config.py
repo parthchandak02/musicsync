@@ -40,6 +40,9 @@ PASSWORD = _env("MUSICSYNC_PASSWORD")
 # Extra script origins for the Content-Security-Policy, e.g. a CDN's analytics beacon (space separated).
 EXTRA_SCRIPT_SRC = _env("MUSICSYNC_EXTRA_SCRIPT_SRC")
 SPOTIFY_REDIRECT = f"{BASE_URL}/auth/spotify/callback"
+# The Claude connector at <BASE_URL>/mcp (OAuth sign-in with the same password). 0 turns it off.
+MCP = _env("MUSICSYNC_MCP", "1").lower() not in ("0", "false", "no", "off")
+MCP_URL = f"{BASE_URL}/mcp"
 SECURE_COOKIES = BASE_URL.startswith("https://")
 
 

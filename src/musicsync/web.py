@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import config, db, jobs, matching, relay, spotify, sync, ytm
+from . import config, db, jobs, matching, oauth, relay, spotify, sync, ytm
 
 HERE = Path(__file__).parent
 TZ = config.TZ
@@ -33,12 +33,23 @@ async def lifespan(_app):
         con.commit()
     if config.SCHEDULER:
         jobs.start_scheduler()
-    yield
+    if config.MCP:
+        from . import mcp_server
+        async with mcp_server.running():
+            yield
+    else:
+        yield
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape())
+if config.MCP:   # the Claude connector: /mcp with OAuth (oauth.py), tools in mcp_server.py
+    from starlette.routing import Route
+
+    from . import mcp_server
+    app.include_router(oauth.router)
+    app.router.routes.append(Route("/mcp", endpoint=oauth.BearerGuard(mcp_server.Endpoint()), methods=["GET", "POST", "DELETE"]))
 
 
 def when(ts):
@@ -79,6 +90,9 @@ def back_with(msg: str, to="/setup"):
 COOKIE = "musicsync_session"
 MAX_AGE = 30 * 24 * 3600
 PUBLIC = ("/static/", "/login", "/api/health")
+# The connector's own endpoints: /mcp checks its bearer token, the OAuth ones are called by Claude's
+# servers (no cookie, another Origin). /oauth/authorize signs the person in itself.
+CONNECTOR = ("/.well-known/", "/oauth/token", "/oauth/register", "/oauth/revoke")
 _tries: dict[str, list[float]] = {}
 
 
@@ -132,12 +146,17 @@ def logout():
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
+    path = request.url.path
+    if config.MCP and (path == "/mcp" or path.startswith(CONNECTOR)):
+        resp = await call_next(request)
+        resp.headers.setdefault("x-content-type-options", "nosniff")
+        return resp
     if request.method == "POST":
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") != config.BASE_URL and origin != f"{request.url.scheme}://{request.url.netloc}":
             return JSONResponse({"error": "bad origin"}, status_code=403)
-    path = request.url.path
-    if not path.startswith(PUBLIC) and not signed_in(request):
+    own = config.MCP and path == "/oauth/authorize"
+    if not own and not path.startswith(PUBLIC) and not signed_in(request):
         if request.method == "GET":
             return RedirectResponse(f"/login?next={quote(path)}", status_code=303)
         return JSONResponse({"error": "sign in first"}, status_code=401)
@@ -377,24 +396,30 @@ def run_page(run_id: int):
 @app.get("/review", response_class=HTMLResponse)
 def review_page():
     with db.db() as con:
-        rows = []
-        for r in con.execute("SELECT * FROM track_matches WHERE status='review' ORDER BY updated DESC LIMIT 200"):
-            src = db.track(con, r["from_service"], r["source_id"])
-            if src:
-                seen, cands = set(), []
-                for c in json.loads(r["candidates"] or "[]"):   # same song listed twice by the search: show once
-                    k = (matching.clean(c.get("title", "")), tuple(sorted(matching.clean(a) for a in db.uniq(c.get("artists")))))
-                    if matching.score(src, c) < matching.REVIEW:   # another song or artist: never offered
-                        continue
-                    if k not in seen:
-                        seen.add(k)
-                        cands.append({**c, "artists": db.uniq(c.get("artists"))})
-                rows.append({"m": dict(r), "src": src, "cands": cands, "also": []})
-        rows = _merge_same_song(rows)
-        for row in rows:
-            row["cands"] = row["cands"][:3]
-        total = _review_count(con) - sum(len(r["also"]) for r in rows)   # a song liked twice is one card
+        rows, total = review_rows(con)
     return page("review.html", rows=rows, total=total, nav="review")
+
+
+def review_rows(con) -> tuple[list[dict], int]:
+    """Review cards (newest first, up to 200) and how many songs wait in all; also the connector's list."""
+    rows = []
+    for r in con.execute("SELECT * FROM track_matches WHERE status='review' ORDER BY updated DESC LIMIT 200"):
+        src = db.track(con, r["from_service"], r["source_id"])
+        if src:
+            seen, cands = set(), []
+            for c in json.loads(r["candidates"] or "[]"):   # same song listed twice by the search: show once
+                k = (matching.clean(c.get("title", "")), tuple(sorted(matching.clean(a) for a in db.uniq(c.get("artists")))))
+                if matching.score(src, c) < matching.REVIEW:   # another song or artist: never offered
+                    continue
+                if k not in seen:
+                    seen.add(k)
+                    cands.append({**c, "artists": db.uniq(c.get("artists"))})
+            rows.append({"m": dict(r), "src": src, "cands": cands, "also": []})
+    rows = _merge_same_song(rows)
+    for row in rows:
+        row["cands"] = row["cands"][:3]
+    total = _review_count(con) - sum(len(r["also"]) for r in rows)   # a song liked twice is one card
+    return rows, total
 
 
 def _merge_same_song(rows: list[dict]) -> list[dict]:
@@ -563,8 +588,19 @@ def setup_page(msg: str = ""):
     with db.db() as con:
         st = status(con)
         mac = relay_ok(con)
+        apps = oauth.connected_apps(con) if config.MCP else []
+        sp_playback = spotify.has_scopes(con, spotify.PLAYBACK_SCOPES)
     return page("setup.html", st=st, redirect=config.SPOTIFY_REDIRECT, scopes=spotify.SCOPES.split(),
-                base=config.BASE_URL, msg=msg, mac=mac, nav="setup")
+                base=config.BASE_URL, msg=msg, mac=mac, nav="setup", mcp=config.MCP, mcp_url=config.MCP_URL,
+                apps=apps, sp_playback=sp_playback)
+
+
+@app.post("/setup/claude-disconnect")
+def claude_disconnect(grant: str = Form("")):
+    """Take away one connected app's access, or every app's (no grant)."""
+    with db.db() as con:
+        oauth.disconnect(con, grant or None)
+    return RedirectResponse("/setup#claude", status_code=303)
 
 
 @app.post("/setup/spotify-app")

@@ -20,7 +20,16 @@ API = "https://api.spotify.com/v1"
 SCOPES = " ".join([
     "playlist-read-private", "playlist-read-collaborative", "playlist-modify-private", "playlist-modify-public",
     "user-library-read", "user-library-modify", "user-read-recently-played", "user-top-read", "user-read-private",
+    # playback, for the Claude connector (now playing, play, pause, next, queue)
+    "user-read-playback-state", "user-modify-playback-state", "user-read-currently-playing",
 ])
+PLAYBACK_SCOPES = {"user-read-playback-state", "user-modify-playback-state", "user-read-currently-playing"}
+
+
+def has_scopes(con, needed) -> bool:
+    """The saved sign-in covers these scopes (an older one has to be renewed on Setup)."""
+    tok = db.get(con, "spotify_token") or {}
+    return set(needed) <= set((tok.get("scope") or "").split())
 
 
 class SpotifyError(RuntimeError):
@@ -212,6 +221,21 @@ class Spotify:
         for i in range(0, len(ids), 40):
             uris = ",".join(f"spotify:track:{x}" for x in ids[i:i + 40])
             self.request("PUT", "/me/library", params={"uris": uris})
+
+    def unsave_tracks(self, ids):
+        ids = list(ids)
+        for i in range(0, len(ids), 40):
+            uris = ",".join(f"spotify:track:{x}" for x in ids[i:i + 40])
+            self.request("DELETE", "/me/library", params={"uris": uris})
+
+    def remove_from_playlist(self, playlist_id, ids):
+        ids = list(ids)
+        for i in range(0, len(ids), 100):
+            self.request("DELETE", f"/playlists/{playlist_id}/items",
+                         json={"items": [{"uri": f"spotify:track:{x}"} for x in ids[i:i + 100]]})
+
+    def track(self, track_id) -> dict:
+        return norm(self.get(f"/tracks/{track_id}"))
 
     def create_playlist(self, name, description=""):
         return self.request("POST", "/me/playlists", json={"name": name, "public": False, "description": description})

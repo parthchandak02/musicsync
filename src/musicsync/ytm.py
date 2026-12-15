@@ -676,6 +676,52 @@ class YTM:
             if "alreadyExists" not in str(e):   # already in the playlist: that is the goal, so done
                 raise
 
+    # --- removals (only the Claude connector uses these; the daily sync never removes) ---------
+    def unlike(self, video_id) -> str:
+        """Take the like off (rating none). Returns the route used: 'mac' or 'official'."""
+        if self._free(lambda c: c.rate_song(video_id, "INDIFFERENT") or True):
+            return "mac"
+        self.api.call("POST", "videos/rate", WRITE, {"id": video_id, "rating": "none"})
+        return "official"
+
+    def playlist_entries(self, playlist_id) -> list[dict]:
+        """The playlist as it is now, with each entry's own id (needed to remove it):
+        [{"id": videoId, "entry": setVideoId or playlistItem id, "route": ...} + song fields]."""
+        if self.free_writes:
+            try:
+                pl = self._inner.get_playlist(playlist_id, limit=None)
+                out = []
+                for t in pl.get("tracks") or []:
+                    n = norm(t)
+                    if n:
+                        out.append({**n, "entry": t.get("setVideoId"), "route": "mac"})
+                return out
+            except Exception as e:  # noqa: BLE001 - the official API reads it instead
+                self._inner_failed(e, "playlist read")
+        entries = [(it["id"], (it.get("contentDetails") or {}).get("videoId"))
+                   for it in self.api.pages("playlistItems", {"part": "id,contentDetails", "playlistId": playlist_id})]
+        songs = {t["id"]: t for t in self._details([v for _, v in entries if v])}
+        return [{**songs.get(v, {"id": v, "title": "", "artists": []}), "entry": e, "route": "official"}
+                for e, v in entries if v]
+
+    def remove_from_playlist(self, playlist_id, video_ids) -> int:
+        """Take songs out of a playlist (every copy of each). Returns how many entries went."""
+        want = set(video_ids)
+        entries = [e for e in self.playlist_entries(playlist_id) if e["id"] in want and e.get("entry")]
+        if not entries:
+            return 0
+        if entries[0]["route"] == "mac":
+            r = self._free(lambda c: c.remove_playlist_items(
+                playlist_id, [{"videoId": e["id"], "setVideoId": e["entry"]} for e in entries]))
+            if r == "STATUS_SUCCEEDED" or (isinstance(r, dict) and r.get("status") == "STATUS_SUCCEEDED"):
+                return len(entries)
+            if r is not None:
+                self._inner_failed(YTMError(f"remove_playlist_items: {str(r)[:80]}"), "playlist remove")
+            entries = [e for e in self.playlist_entries(playlist_id) if e["id"] in want and e.get("entry")]
+        for e in entries:
+            self.api.call("DELETE", "playlistItems", WRITE, {"id": e["entry"]})
+        return len(entries)
+
     def history(self):
         c = headers_client(self.con)
         return c.get_history() if c else []

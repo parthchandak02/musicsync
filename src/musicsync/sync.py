@@ -252,6 +252,9 @@ def _ever_in(con, service, pid) -> set[str]:
     out: set[str] = set()
     for r in con.execute("SELECT items FROM playlist_snapshots WHERE service=? AND playlist_id=?", (service, pid)):
         out.update(json.loads(r["items"]))
+    # songs taken out through the Claude connector, which may never have been in a snapshot here
+    out.update(r["track_id"] for r in con.execute("SELECT track_id FROM kept_out WHERE service=? AND playlist_id=?",
+                                                  (service, pid)))
     return out
 
 

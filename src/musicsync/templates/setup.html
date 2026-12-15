@@ -180,6 +180,24 @@
 </section>
 </div>
 
+{% if mcp %}
+<section class="panel" id="claude">
+<div class="ph"><h2>{{ icon('link') }}Claude</h2>
+{% if apps %}<span class="tag ok">{{ icon('check') }}{{ apps|length }} connected</span>{% else %}<span class="tag">Optional</span>{% endif %}</div>
+<div class="pb"><small>Let Claude search, like and add songs, and answer questions about your stats. In Claude: Settings › Connectors › Add custom connector, and paste:</small>
+{{ copy(mcp_url) }}
+<small>Claude Code: <code>claude mcp add --transport http musicsync {{ mcp_url }}</code>. You sign in with this site’s password.</small>
+{% if st.spotify and not sp_playback %}<p class="note warn">To let Claude play, pause and queue songs, sign in to Spotify once more.</p>
+<div class="actions"><a class="btn" href="/auth/spotify">{{ icon('link') }}Sign in to Spotify again</a></div>{% endif %}
+</div>
+{% if apps %}<ul class="rows">
+{% for a in apps %}<li><span class="grow"><b>{{ a.who }}</b><small>Connected {{ a.created|when }} · used {{ a.last_used|ago }}</small></span>
+<form method="post" action="/setup/claude-disconnect"><input type="hidden" name="grant" value="{{ a.grant_id }}"><button class="btn small danger" aria-label="Disconnect {{ a.who }}">{{ icon('x') }}Disconnect</button></form></li>{% endfor %}
+</ul>
+<div class="pb actions"><form method="post" action="/setup/claude-disconnect"><button class="btn danger">{{ icon('unlink') }}Disconnect all</button></form></div>{% endif %}
+</section>
+{% endif %}
+
 {% if st.spotify_app or st.ytm_app %}
 <details class="panel"><summary class="ph"><h2>{{ icon('key') }}Saved keys</h2><span class="tw">{{ icon('chev') }}</span></summary>
 <div class="pb actions">

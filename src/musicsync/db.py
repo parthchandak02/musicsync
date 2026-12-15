@@ -119,6 +119,53 @@ SCHEMA = [
     );
     CREATE INDEX sync_actions_run ON sync_actions (run_id);
     """,
+    # v2: the Claude connector (OAuth for /mcp), and songs you took out of a paired playlist
+    """
+    -- apps allowed to use /mcp: registered (DCR) or known by their metadata URL (CIMD)
+    CREATE TABLE oauth_clients (
+        client_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,             -- dcr | cimd
+        name TEXT,
+        redirect_uris TEXT NOT NULL,    -- JSON list
+        created REAL NOT NULL,
+        fetched REAL,                   -- cimd: when the metadata document was read
+        last_used REAL
+    );
+
+    -- only hashes of codes and tokens are stored
+    CREATE TABLE oauth_codes (
+        code_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        challenge TEXT NOT NULL,
+        scope TEXT,
+        resource TEXT NOT NULL,
+        expires REAL NOT NULL
+    );
+
+    CREATE TABLE oauth_tokens (
+        token_hash TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,             -- access | refresh
+        grant_id TEXT NOT NULL,         -- one sign-in; refresh tokens rotate within it
+        client_id TEXT NOT NULL,
+        scope TEXT,
+        resource TEXT NOT NULL,
+        generation TEXT NOT NULL,       -- tied to the password and the revoke-all counter
+        created REAL NOT NULL,
+        expires REAL NOT NULL,
+        last_used REAL
+    );
+    CREATE INDEX oauth_tokens_grant ON oauth_tokens (grant_id);
+
+    -- a song taken out of a playlist (through the connector): the daily sync never adds it back
+    CREATE TABLE kept_out (
+        service TEXT NOT NULL,
+        playlist_id TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        at REAL NOT NULL,
+        PRIMARY KEY (service, playlist_id, track_id)
+    );
+    """,
 ]
 
 

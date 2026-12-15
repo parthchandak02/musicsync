@@ -15,6 +15,8 @@ listening stats. Your keys and tokens never leave your machine.
 - **Stats from day one.** Top artists and songs, plays logged every 30 minutes, likes and playlist
   history kept for your own charts later.
 - **Official APIs.** Spotify Web API and YouTube Data API v3, each with your own app keys.
+- **Works with Claude.** An optional connector lets Claude search, like, add songs to playlists,
+  check the sync and answer stats questions, on both services at once.
 
 ## What you need
 
@@ -94,6 +96,29 @@ official API.)
 
 Then on Home: **Preview sync**, check the list, **Sync now**. From then on it runs daily.
 
+## Use with Claude
+
+The app has a built-in MCP connector at `https://<your host>/mcp`. Claude signs in to it with
+your musicsync password (OAuth); your Spotify and Google keys never leave the server.
+
+- **claude.ai, Claude Desktop and the mobile apps:** Settings › Connectors › **Add custom
+  connector**, paste `https://<your host>/mcp`, then **Connect** and sign in. Added once, it works
+  in all of them.
+- **Claude Code:** `claude mcp add --transport http musicsync https://<your host>/mcp`, then run
+  `/mcp` in Claude Code and pick musicsync to sign in.
+
+Claude can then search (your library first, so Spotify's small search quota is kept for new
+songs), like or unlike a song on both services, add to or take out of a paired playlist, make a
+paired playlist, see what is waiting, preview or start a sync, settle Review items, and answer
+questions from your stats. It asks before every change. Unlikes and removals made through Claude
+stick: the daily sync never adds them back. Writes wait while a sync is running.
+
+To let Claude play, pause and queue songs on Spotify, sign in to Spotify once more after
+updating (Setup shows the button): playback needs three extra Spotify permissions. Setup lists
+connected apps; **Disconnect** or **Disconnect all** ends their access, and so does changing the
+password. Set `MUSICSYNC_MCP=0` to turn the connector off. Behind `MUSICSYNC_AUTH=proxy`, let
+`/mcp`, `/.well-known/` and `/oauth/` through your proxy's sign-in (they check their own tokens).
+
 ## Configuration
 
 All settings live in `.env` (see [`.env.example`](.env.example)):
@@ -109,6 +134,7 @@ All settings live in `.env` (see [`.env.example`](.env.example)):
 | `MUSICSYNC_SECRET_KEY` | signs the sign-in cookie | generated in the data folder |
 | `MUSICSYNC_BACKUP_DIR` | backup folder | `<data>/backups` |
 | `MUSICSYNC_DATA_DIR` | database folder | `/data` in Docker |
+| `MUSICSYNC_MCP` | `0` turns off the Claude connector (`/mcp`) | `1` |
 
 Command line (inside the container: `docker compose exec musicsync musicsync ...`):
 
@@ -152,6 +178,8 @@ To move to a new server, copy the data folder and `.env`.
   album and artist pictures come from Spotify and Google.
 - Spotify access is limited to the scopes listed on the Setup page. Google sign-in only covers
   YouTube and can be revoked at myaccount.google.com/permissions.
+- The Claude connector uses OAuth 2.1 with PKCE; only hashes of its codes and tokens are stored.
+  Access tokens last an hour and refresh tokens rotate on every use.
 - Keep `.env` and the data folder out of git (the included `.gitignore` does).
 
 ## How matching works
