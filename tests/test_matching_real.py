@@ -108,3 +108,14 @@ def test_uploaders_instrumentals_and_acapellas_are_not_offered():
     for t in ("Drake - Jungle (INSTRUMENTAL) [Prod. Jed Official]", "Drake - Jungle (HQ Almost Studio Acapella)",
               "Drake - Jungle ft. Bryson Tiller (unreleased)"):
         assert not shown(jungle, T(t, "Some Channel", 317))
+
+
+def test_a_tribute_on_either_side_is_not_the_original():
+    assert not shown(T("Dancing Queen", "Abba Tribute Band", 233), T("Dancing Queen", "ABBA", 230))
+    assert not shown(T("Dancing Queen", "ABBA", 230), T("Dancing Queen", "Abba Tribute Band", 233))
+
+
+def test_review_candidates_keep_their_order():
+    src = T("Attention", "Charlie Puth", 211)
+    plain, acoustic = T("Attention", "Charlie Puth", 232), T("Attention (Acoustic)", "Charlie Puth", 207)
+    assert m.REVIEW <= m.score(src, acoustic) < m.score(src, plain) < m.AUTO

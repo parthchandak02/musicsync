@@ -169,8 +169,8 @@ def score(src: dict, cand: dict) -> float:
     c2, v2 = split(cand.get("title"), names)
     if not c1 or not c2:
         return 0.0
-    if _KARAOKE.search(_text(cand)) and not _KARAOKE.search(_text(src)):
-        return 0.3
+    if bool(_KARAOKE.search(_text(cand))) != bool(_KARAOKE.search(_text(src))):
+        return 0.3   # a tribute or karaoke recording is only ever the same as another one
     flat = lambda x: "".join(ch for ch in _fold(x or "").lower() if unicodedata.category(ch)[0] in "LNM")
     if flat(src.get("title")) == flat(cand.get("title")):   # "Dilli-6" / "Dilli - 6"
         c1, v1, c2, v2 = c1, v1, c1, v1
@@ -207,7 +207,8 @@ def score(src: dict, cand: dict) -> float:
         if not same_version or diff is None or diff > DUR_AUTO:
             return 0.45
         auto = False
-    total = max(total, AUTO) if auto else min(max(total, REVIEW), AUTO - 0.01)
+    # asked about: kept in order (same version and closer length first) between REVIEW and AUTO
+    total = max(total, AUTO) if auto else round(REVIEW + (AUTO - 0.011 - REVIEW) * min(total, 1.0), 3)
     return round(total, 3)
 
 
