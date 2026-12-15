@@ -179,11 +179,15 @@ def score(src: dict, cand: dict) -> float:
     t = 1.0 if c1 == c2 else SequenceMatcher(None, c1, c2).ratio()
     if t < TITLE_GATE:
         inside = f" {c1} " in f" {c2} " or f" {c2} " in f" {c1} "   # "Itni Si Baat" / "Itni Si Baat Hain"
-        if not (inside and a and a >= 0.9 and diff is not None and diff <= 3 and v1 == v2):
+        extra = abs(len(c1.split()) - len(c2.split()))
+        close = diff is not None and (diff <= 3 and extra <= 3 or diff <= 20 and extra <= 2)
+        if not (inside and close and a and a >= 0.9 and v1 == v2):
             return round(0.4 * t, 3)
         return REVIEW
     if a == 0.0:
         return 0.45
+    if a is None and _latin(names) and not (v1 == v2 and (diff is None or diff <= 3)):
+        return 0.45   # no artist named at all ("Stayin Alive (128 Bpm)"): only a twin is worth asking about
     if a == 0.5:   # one name inside the other: the same artist only when the length agrees too
         if diff is None or diff > DUR_AUTO:
             return 0.45
@@ -196,6 +200,8 @@ def score(src: dict, cand: dict) -> float:
         auto = t == 1.0 and same_version and diff is not None and diff <= 3
     else:
         auto = t >= 0.95 and same_version and (diff is None or diff <= DUR_AUTO)
+    if a and artist_match(src.get("artists") or [], cand.get("artists") or []) in (0.0, None):
+        total -= 0.03   # the artist only appears in an uploader's "Artist - Title": the official upload wins
     total = max(total, AUTO) if auto else min(max(total, REVIEW), AUTO - 0.01)
     return round(total, 3)
 
@@ -263,6 +269,8 @@ def find(con, from_service: str, src: dict, sp, ytm):
             core = f"{split(src['title'])[0]} {artist}".strip()
             if not _passes(src, cands, AUTO) and core.lower() != q.lower():
                 cands += ytm.search_songs(core, limit=10)        # "Are You with Me" for its Extended Mix
+            if not _passes(src, cands, AUTO) and split(src["title"])[0]:
+                cands += ytm.search_songs(split(src["title"])[0], limit=10)   # the title alone, artist checked after
             if not _passes(src, cands, REVIEW):
                 cands += ytm.search_songs(q, limit=10, kind="videos")   # songs only on YouTube as a video
     else:
@@ -287,8 +295,8 @@ def find(con, from_service: str, src: dict, sp, ytm):
         seen.add(cand["id"])
         db.upsert_track(con, other_service, cand)
         scored.append((cand, score(src, cand)))
-    scored.sort(key=lambda x: -x[1])
-    scored = [x for x in scored if x[1] >= REVIEW] or scored[:0]   # other songs are never offered
+    scored.sort(key=lambda x: (-x[1], -_official(x[0])))
+    scored = [x for x in scored if x[1] >= REVIEW]   # other songs are never offered
     if scored and scored[0][1] >= AUTO:
         best, conf = scored[0]
         save(con, from_service, src["id"], best, conf, "ok", scored)
@@ -298,6 +306,12 @@ def find(con, from_service: str, src: dict, sp, ytm):
         return None, "review"
     save(con, from_service, src["id"], None, 0.0, "none", [])   # quietly: looked up again after RETRY_NONE
     return None, "none"
+
+
+def _official(t: dict) -> int:
+    """YouTube Music's own song beats the artist's music video, which beats anyone's upload."""
+    kind = (t.get("extra") or {}).get("video_type") if isinstance(t.get("extra"), dict) else None
+    return {"MUSIC_VIDEO_TYPE_ATV": 2, "MUSIC_VIDEO_TYPE_OMV": 1}.get(kind, 0)
 
 
 def _passes(src, cands, floor) -> bool:

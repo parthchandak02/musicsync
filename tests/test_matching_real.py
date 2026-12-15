@@ -83,3 +83,18 @@ def test_another_version_or_length_goes_to_review():
 def test_shorts_and_mashups_are_not_matches():
     assert not shown(T("Closer", ["The Chainsmokers", "Halsey"], 244), T("Closer #shorts", ["The Chainsmokers x Halsey", "Musix Lyrixx"], 29))
     assert not shown(T("Soni Soni", ["Darshan Raval"], 176), T("Soni Soni x Akhiyaan Gulaab", ["DJ Anupya", "Darshan Raval"], 182))
+
+
+def test_uploads_without_an_artist_and_long_medleys_stay_out():
+    bee = T("Stayin Alive", "Bee Gees", 285)
+    assert not shown(bee, {"title": "Stayin Alive (128 Bpm)", "artists": [], "duration_ms": 290000})
+    iz = T("Over the Rainbow", "Israel Kamakawiwo'ole", 212)
+    assert not shown(iz, T("Somewhere Over the Rainbow / What a Wonderful World (Lyric Video)",
+                           ["Robin Schulz", "Alle Farben", "Israel Kamakawiwo'ole"], 210))
+
+
+def test_official_upload_beats_a_lyrics_channel():
+    mj = T("Beat It", "Michael Jackson", 258)
+    official = T("Beat It", "Michael Jackson", 259)
+    lyrics = T("Michael Jackson - Beat It (Lyrics)", "Music Lyrics channel", 258)
+    assert auto(mj, lyrics) and m.score(mj, official) > m.score(mj, lyrics)
