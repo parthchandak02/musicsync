@@ -171,7 +171,8 @@ def score(src: dict, cand: dict) -> float:
         return 0.0
     if _KARAOKE.search(_text(cand)) and not _KARAOKE.search(_text(src)):
         return 0.3
-    if clean(src.get("title")) == clean(cand.get("title")):   # "Dilli-6" / "Dilli - 6"
+    flat = lambda x: "".join(ch for ch in _fold(x or "").lower() if unicodedata.category(ch)[0] in "LNM")
+    if flat(src.get("title")) == flat(cand.get("title")):   # "Dilli-6" / "Dilli - 6"
         c1, v1, c2, v2 = c1, v1, c1, v1
     a = artist_match(_side_artists(src, names), _side_artists(cand, names))
     d1, d2 = src.get("duration_ms"), cand.get("duration_ms")

@@ -72,6 +72,7 @@ def test_same_song_written_differently_still_matches():
 
 
 def test_another_version_or_length_goes_to_review():
+    assert not auto(T("Nobody", "Renao", 151), T("Nobody (Stripped Version)", "Renao", 152))
     assert not auto(T("Chasing The Sun", "The Wanted", 199), T("Chasing The Sun (Hardwell Extended)", "The Wanted", 316))
     assert shown(T("Chasing The Sun", "The Wanted", 199), T("Chasing The Sun (Hardwell Extended)", "The Wanted", 316))
     assert not auto(T("Pal (From \"Monsoon Shootout\")", ["Neeti Mohan"], 221), T("Pal Reprise", ["Neeti Mohan"], 220))
