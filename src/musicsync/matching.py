@@ -61,7 +61,7 @@ DUR_AUTO = 10       # seconds: further apart than this, a person decides
 
 
 _VERSION_WORD = re.compile(r"\b(remix|remixed|mix|live|acoustic|unplugged|lofi|lo fi|slowed|reverb|sped up|instrumental|"
-                           r"reprise|reprised|extended|cover|karaoke|mashup|duet|female|male|short|demo|8d|bpm)\b", re.I)
+                           r"reprise|reprised|extended|cover|karaoke|mashup|duet|female|male|short|demo|8d|bpm|acapella|a cappella|unreleased|leak|stem)\b", re.I)
 
 
 def _prefix_artist(bits: list[str], names: set[str]) -> bool:
@@ -202,7 +202,11 @@ def score(src: dict, cand: dict) -> float:
     else:
         auto = t >= 0.95 and same_version and (diff is None or diff <= DUR_AUTO)
     if a and artist_match(src.get("artists") or [], cand.get("artists") or []) in (0.0, None):
-        auto = False   # someone else's upload ("Bee Gees - Stayin' Alive (Lyrics)" by a lyrics channel): ask
+        # someone else's upload ("Bee Gees - Stayin' Alive (Lyrics)" by a lyrics channel): asked about
+        # only when it is the very same recording, never an instrumental, acapella or leak
+        if not same_version or diff is None or diff > DUR_AUTO:
+            return 0.45
+        auto = False
     total = max(total, AUTO) if auto else min(max(total, REVIEW), AUTO - 0.01)
     return round(total, 3)
 

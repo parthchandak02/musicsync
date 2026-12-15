@@ -101,3 +101,10 @@ def test_official_upload_beats_a_lyrics_channel():
     lyrics = T("Michael Jackson - Beat It (Lyrics)", "Music Lyrics channel", 258)
     assert auto(mj, official) and shown(mj, lyrics) and not auto(mj, lyrics)
     assert not shown(T("There's Nothing Holdin' Me Back", "Shawn Mendes", 199), T("There′s Nothing Holdin′ Me Back", ["박지환"], 210))
+
+
+def test_uploaders_instrumentals_and_acapellas_are_not_offered():
+    jungle = T("Jungle", "Drake", 320)
+    for t in ("Drake - Jungle (INSTRUMENTAL) [Prod. Jed Official]", "Drake - Jungle (HQ Almost Studio Acapella)",
+              "Drake - Jungle ft. Bryson Tiller (unreleased)"):
+        assert not shown(jungle, T(t, "Some Channel", 317))
