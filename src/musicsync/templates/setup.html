@@ -7,6 +7,17 @@
 <div class="pagehead"><h1>Setup</h1>
 <span class="tag {{ 'ok' if st.spotify and st.ytm_ok else '' }}">{{ (1 if st.spotify else 0) + (1 if st.ytm_ok else 0) }} of 2 connected</span></div>
 {% if msg %}<p class="note bad" role="alert">{{ msg }}</p>{% endif %}
+{% if apps %}
+<section class="panel" id="apps">
+<div class="ph"><h2>{{ icon('link') }}Connected apps</h2><span class="tag ok">{{ apps|length }}</span></div>
+<ul class="rows">
+{% for a in apps %}<li><span class="grow"><b>{{ a.who }}</b><small>Allowed {{ a.created|when }}{% if a.ip %} from {{ a.ip }}{% endif %} · used {{ a.last_used|ago }}</small></span>
+<form method="post" action="/setup/claude-disconnect"><input type="hidden" name="grant" value="{{ a.grant_id }}"><button class="btn small danger" aria-label="Disconnect {{ a.who }}">{{ icon('x') }}Disconnect</button></form></li>{% endfor %}
+</ul>
+<div class="pb"><small>Not you? Disconnect it and change the site password.</small>
+<div class="actions"><form method="post" action="/setup/claude-disconnect"><button class="btn danger">{{ icon('unlink') }}Disconnect all</button></form></div></div>
+</section>
+{% endif %}
 
 <div class="cols">
 <!-- ============================== Spotify ============================== -->
@@ -190,11 +201,6 @@
 <div class="actions"><a class="btn" href="/auth/spotify">{{ icon('link') }}Sign in to Spotify again</a></div>{% endif %}
 </div>
 <details class="pb"><summary class="btn small">{{ icon('note') }}Claude Code</summary>{{ copy('claude mcp add --transport http musicsync ' ~ mcp_url) }}</details>
-{% if apps %}<ul class="rows">
-{% for a in apps %}<li><span class="grow"><b>{{ a.who }}</b><small>Connected {{ a.created|when }} · used {{ a.last_used|ago }}</small></span>
-<form method="post" action="/setup/claude-disconnect"><input type="hidden" name="grant" value="{{ a.grant_id }}"><button class="btn small danger" aria-label="Disconnect {{ a.who }}">{{ icon('x') }}Disconnect</button></form></li>{% endfor %}
-</ul>
-<div class="pb actions"><form method="post" action="/setup/claude-disconnect"><button class="btn danger">{{ icon('unlink') }}Disconnect all</button></form></div>{% endif %}
 </section>
 {% endif %}
 

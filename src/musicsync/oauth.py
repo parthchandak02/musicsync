@@ -25,17 +25,30 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from . import config, db
 
 ACCESS_TTL = 3600
-REFRESH_TTL = 90 * 86400
+REFRESH_TTL = 30 * 86400      # a refresh token unused this long is dead (each use gives a new one)
+REUSE_GRACE = 30              # seconds: a just-replaced refresh token sent again (a retry) is refused only
 CODE_TTL = 300
 CIMD_TTL = 86400
 SCOPE = "musicsync"
 CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
+CIMD_HOSTS = ("claude.ai", "claude.com")   # client metadata URLs are only read from Claude's own hosts
 MAX_DCR_CLIENTS = 50
+UNUSED_CLIENT_TTL = 86400     # registered apps that never got a token are dropped after a day
+TOKEN_FAILS = 20              # failed token requests per IP per 10 minutes before a pause
+CONSENT_COOKIE = "musicsync_consent"
 
 router = APIRouter()
 _pending: dict[str, dict] = {}            # consent screens waiting for an answer (rid -> request)
 _registrations: dict[str, list[float]] = {}
+_token_fails: dict[str, list[float]] = {}
+
+
+def client_ip(request: Request) -> str:
+    """The visitor's address: Cloudflare's header, else the proxy's, else the socket."""
+    h = request.headers
+    return (h.get("cf-connecting-ip") or (h.get("x-forwarded-for") or "").split(",")[0].strip()
+            or (request.client.host if request.client else "?"))[:64]
 
 
 def _hash(s: str) -> str:
@@ -105,8 +118,10 @@ def _public_host(host: str, port: int) -> None:
 
 def fetch_cimd(url: str) -> dict:
     p = urlsplit(url)
-    if p.scheme != "https" or not p.hostname or p.path in ("", "/") or p.fragment or p.username or p.password:
+    if p.scheme != "https" or not p.hostname or p.path in ("", "/") or p.fragment or p.username or p.password or p.port:
         raise ClientError("client_id must be an https URL with a path")
+    if p.hostname not in CIMD_HOSTS:
+        raise ClientError("only Claude's own apps (claude.ai, claude.com) can connect")
     _public_host(p.hostname, p.port or 443)
     with httpx.Client(timeout=5, follow_redirects=False) as c, c.stream("GET", url, headers={"accept": "application/json"}) as r:
         if r.status_code != 200:
@@ -128,7 +143,16 @@ def fetch_cimd(url: str) -> dict:
     return doc
 
 
+def forget_unused_clients(con) -> None:
+    """Apps that registered (or were looked up) but never got a token: gone after a day."""
+    con.execute("""DELETE FROM oauth_clients WHERE created < ? AND client_id NOT IN (SELECT DISTINCT client_id FROM oauth_tokens)
+                   AND client_id NOT IN (SELECT client_id FROM oauth_grants)""", (time.time() - UNUSED_CLIENT_TTL,))
+    con.commit()
+
+
 def get_client(con, client_id: str) -> dict | None:
+    if client_id.startswith("https://") and urlsplit(client_id).hostname not in CIMD_HOSTS:
+        raise ClientError("only Claude's own apps (claude.ai, claude.com) can connect")
     row = con.execute("SELECT * FROM oauth_clients WHERE client_id=?", (client_id,)).fetchone()
     row = dict(row) if row else None
     if client_id.startswith("https://"):
@@ -201,7 +225,7 @@ def _oauth_error(error: str, desc: str, status=400) -> JSONResponse:
 
 @router.post("/oauth/register")
 async def register(request: Request):
-    ip, now = (request.client.host if request.client else "?"), time.time()
+    ip, now = client_ip(request), time.time()
     recent = [t for t in _registrations.get(ip, []) if now - t < 3600]
     if len(recent) >= 20:
         return _oauth_error("invalid_request", "too many registrations; try again later", 429)
@@ -219,6 +243,7 @@ async def register(request: Request):
     with db.db() as con:
         con.execute("INSERT INTO oauth_clients (client_id, kind, name, redirect_uris, created) VALUES (?, 'dcr', ?,?,?)",
                     (cid, name, json.dumps(uris), now))
+        forget_unused_clients(con)
         # keep the table small: registrations that never got a token go first
         con.execute("""DELETE FROM oauth_clients WHERE kind='dcr' AND client_id NOT IN (SELECT DISTINCT client_id FROM oauth_tokens)
                        AND client_id NOT IN (SELECT client_id FROM oauth_clients WHERE kind='dcr' ORDER BY created DESC LIMIT ?)""",
@@ -249,6 +274,7 @@ def authorize(request: Request):
     if not client_id or not redirect_uri:
         return _error_page("This sign-in link is missing its app or return address.")
     with db.db() as con:
+        forget_unused_clients(con)
         try:
             client = get_client(con, client_id)
         except (ClientError, httpx.HTTPError) as e:
@@ -270,9 +296,9 @@ def authorize(request: Request):
     now = time.time()
     for k in [k for k, v in _pending.items() if v["at"] < now - 900]:
         del _pending[k]
-    rid = secrets.token_urlsafe(24)
+    rid, csrf = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     _pending[rid] = {"at": now, "client_id": client_id, "redirect_uri": redirect_uri, "state": state,
-                     "challenge": q["code_challenge"], "scope": q.get("scope") or SCOPE}
+                     "challenge": q["code_challenge"], "scope": q.get("scope") or SCOPE, "csrf": _hash(csrf)}
     resp = web.page("consent.html", rid=rid, who=client_label(client, client_id), error=None)
     p = urlsplit(redirect_uri)
     origin = f"{p.scheme}://{p.netloc}"
@@ -280,6 +306,9 @@ def authorize(request: Request):
     resp.headers["content-security-policy"] = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
                                                f"frame-ancestors 'none'; form-action 'self' {origin}")
     resp.headers["cache-control"] = "no-store"
+    # Allow only counts from the browser that opened this page (a cookie other sites can't send)
+    resp.set_cookie(CONSENT_COOKIE, csrf, max_age=900, path="/oauth/authorize", httponly=True,
+                    secure=config.SECURE_COOKIES, samesite="strict")
     return resp
 
 
@@ -290,17 +319,24 @@ async def authorize_decide(request: Request):
     req = _pending.pop(str(form.get("rid", "")), None)
     if not req or time.time() - req["at"] > 900:
         return _error_page("This page expired. Start again from Claude.")
+    if not hmac.compare_digest(_hash(request.cookies.get(CONSENT_COOKIE, "")), req["csrf"]):
+        return _error_page("This approval did not come from the page shown to you. Start again from Claude.", 403)
     if not web.signed_in(request):
         return _error_page("Sign in first, then start again from Claude.", 401)
     if form.get("decision") != "allow":
         return _back(req["redirect_uri"], error="access_denied", state=req["state"], iss=config.BASE_URL)
-    code = secrets.token_urlsafe(32)
+    code, grant_id = secrets.token_urlsafe(32), secrets.token_urlsafe(12)
     with db.db() as con:
         con.execute("DELETE FROM oauth_codes WHERE expires < ?", (time.time(),))
-        con.execute("INSERT INTO oauth_codes (code_hash, client_id, redirect_uri, challenge, scope, resource, expires) VALUES (?,?,?,?,?,?,?)",
+        con.execute("""INSERT INTO oauth_codes (code_hash, client_id, redirect_uri, challenge, scope, resource, expires, grant_id)
+                       VALUES (?,?,?,?,?,?,?,?)""",
                     (_hash(code), req["client_id"], req["redirect_uri"], req["challenge"], req["scope"], resource(),
-                     time.time() + CODE_TTL))
-    return _back(req["redirect_uri"], code=code, state=req["state"], iss=config.BASE_URL)
+                     time.time() + CODE_TTL, grant_id))
+        con.execute("INSERT INTO oauth_grants (grant_id, client_id, approved_at, ip, user_agent) VALUES (?,?,?,?,?)",
+                    (grant_id, req["client_id"], time.time(), client_ip(request), (request.headers.get("user-agent") or "")[:200]))
+    resp = _back(req["redirect_uri"], code=code, state=req["state"], iss=config.BASE_URL)
+    resp.delete_cookie(CONSENT_COOKIE, path="/oauth/authorize")
+    return resp
 
 
 # --- tokens -------------------------------------------------------------------------------------
@@ -326,6 +362,18 @@ def _pkce_ok(verifier: str, challenge: str) -> bool:
 
 @router.post("/oauth/token")
 async def token(request: Request):
+    ip, now = client_ip(request), time.time()
+    fails = [t for t in _token_fails.get(ip, []) if now - t < 600]
+    _token_fails[ip] = fails
+    if len(fails) >= TOKEN_FAILS:
+        return _oauth_error("invalid_request", "too many failed requests; wait 10 minutes", 429)
+    resp = await _token(request)
+    if resp.status_code >= 400:
+        _token_fails.setdefault(ip, []).append(now)
+    return resp
+
+
+async def _token(request: Request):
     if request.headers.get("content-type", "").startswith("application/json"):
         try:
             f = dict(await request.json())
@@ -350,14 +398,21 @@ async def token(request: Request):
                 return _oauth_error("invalid_grant", "redirect_uri does not match")
             if not _pkce_ok(f.get("code_verifier", ""), code["challenge"]):
                 return _oauth_error("invalid_grant", "code_verifier does not match")
-            out = _issue(con, code["client_id"], code["scope"] or SCOPE)
+            out = _issue(con, code["client_id"], code["scope"] or SCOPE, code["grant_id"])
         elif grant == "refresh_token":
-            row = con.execute("SELECT * FROM oauth_tokens WHERE token_hash=? AND kind='refresh'",
+            row = con.execute("SELECT * FROM oauth_tokens WHERE token_hash=? AND kind IN ('refresh', 'refresh_used')",
                               (_hash(f.get("refresh_token", "")),)).fetchone()
+            if row and row["kind"] == "refresh_used":
+                # an already-replaced refresh token: a quick retry is just refused; later, someone else
+                # may hold a copy, so the whole sign-in ends (the person connects again)
+                if time.time() - (row["last_used"] or 0) > REUSE_GRACE:
+                    _end_grant(con, row["grant_id"])
+                return _oauth_error("invalid_grant", "refresh token was already used")
             if not row or row["expires"] < time.time() or row["generation"] != generation(con) \
                     or (f.get("client_id") and f["client_id"] != row["client_id"]):
                 return _oauth_error("invalid_grant", "refresh token is unknown, used, revoked or expired")
-            con.execute("DELETE FROM oauth_tokens WHERE token_hash=?", (row["token_hash"],))   # rotates: used once
+            con.execute("UPDATE oauth_tokens SET kind='refresh_used', last_used=? WHERE token_hash=?",   # rotates: used once
+                        (time.time(), row["token_hash"]))
             out = _issue(con, row["client_id"], row["scope"] or SCOPE, row["grant_id"])
         else:
             return _oauth_error("unsupported_grant_type", "use authorization_code or refresh_token")
@@ -370,8 +425,14 @@ async def revoke(request: Request):
     with db.db() as con:
         row = con.execute("SELECT grant_id FROM oauth_tokens WHERE token_hash=?", (_hash(str(f.get("token", ""))),)).fetchone()
         if row:
-            con.execute("DELETE FROM oauth_tokens WHERE grant_id=?", (row["grant_id"],))
+            _end_grant(con, row["grant_id"])
     return JSONResponse({})
+
+
+def _end_grant(con, grant_id: str) -> None:
+    con.execute("DELETE FROM oauth_tokens WHERE grant_id=?", (grant_id,))
+    con.execute("DELETE FROM oauth_grants WHERE grant_id=?", (grant_id,))
+    con.commit()
 
 
 # --- checking a token on /mcp -------------------------------------------------------------------
@@ -413,27 +474,28 @@ class BearerGuard:
 
 # --- Setup page: connected apps -----------------------------------------------------------------
 def connected_apps(con) -> list[dict]:
+    """Every approved sign-in that still has a live token: who, approved when and from where, last used."""
     gen = generation(con)
     out = []
-    for r in con.execute("""SELECT t.grant_id, t.client_id, MIN(t.created) created, MAX(t.last_used) last_used
-                            FROM oauth_tokens t WHERE t.generation=? AND t.expires > ? GROUP BY t.grant_id
-                            ORDER BY created DESC""", (gen, time.time())):
-        c = con.execute("SELECT * FROM oauth_clients WHERE client_id=?", (r["client_id"],)).fetchone()
+    for g in con.execute("""SELECT g.*, MAX(t.last_used) last_used FROM oauth_grants g JOIN oauth_tokens t ON t.grant_id=g.grant_id
+                            WHERE t.generation=? AND t.expires > ? AND t.kind != 'refresh_used'
+                            GROUP BY g.grant_id ORDER BY g.approved_at DESC""", (gen, time.time())):
+        c = con.execute("SELECT * FROM oauth_clients WHERE client_id=?", (g["client_id"],)).fetchone()
         c = dict(c) if c else None
         if c:
             c["redirect_uris"] = json.loads(c["redirect_uris"])
-        out.append({"grant_id": r["grant_id"], "who": client_label(c, r["client_id"]), "created": r["created"],
-                    "last_used": r["last_used"]})
+        out.append({"grant_id": g["grant_id"], "who": client_label(c, g["client_id"]), "created": g["approved_at"],
+                    "last_used": g["last_used"], "ip": g["ip"]})
     return out
 
 
 def disconnect(con, grant_id: str | None = None) -> None:
     """One app (grant_id), or every app: the counter moves on, so no older token works."""
     if grant_id:
-        con.execute("DELETE FROM oauth_tokens WHERE grant_id=?", (grant_id,))
-        con.commit()
+        _end_grant(con, grant_id)
         return
     db.put(con, "mcp_epoch", (db.get(con, "mcp_epoch") or 0) + 1)
     con.execute("DELETE FROM oauth_tokens")
     con.execute("DELETE FROM oauth_codes")
+    con.execute("DELETE FROM oauth_grants")
     con.commit()

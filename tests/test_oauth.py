@@ -266,3 +266,86 @@ def test_mcp_can_be_turned_off(tmp_path, monkeypatch):
     monkeypatch.delenv("MUSICSYNC_MCP")
     importlib.reload(config)
     importlib.reload(web)
+
+
+# --- hardening (Dec 16) -------------------------------------------------------------------------
+def test_only_claude_hosts_as_client_metadata(env, monkeypatch):
+    c, oauth, _ = env
+    fetched = []
+    monkeypatch.setattr(oauth.httpx, "Client", lambda *a, **k: fetched.append(1))
+    login(c)
+    _, ch = pkce()
+    r = c.get("/oauth/authorize", params={"response_type": "code", "client_id": "https://evil.example/meta", "redirect_uri": CB,
+                                          "code_challenge": ch, "code_challenge_method": "S256"})
+    assert r.status_code == 400 and "claude.ai" in r.text and not fetched     # refused before any fetch
+    with pytest.raises(oauth.ClientError):
+        oauth.fetch_cimd("https://claude.ai.evil.example/meta")
+
+
+def test_allow_needs_the_consent_cookie(env):
+    """A form posted from somewhere else (no cookie from the consent page) approves nothing."""
+    c, *_ = env
+    cid = register(c)
+    login(c)
+    _, ch = pkce()
+    r = c.get("/oauth/authorize", params={"response_type": "code", "client_id": cid, "redirect_uri": CB, "code_challenge": ch,
+                                          "code_challenge_method": "S256", "state": "s"})
+    rid = re.search(r'name="rid" value="([^"]+)"', r.text).group(1)
+    assert "strict" in r.headers["set-cookie"].lower()
+    c.cookies.delete("musicsync_consent", path="/oauth/authorize")
+    r = c.post("/oauth/authorize", data={"rid": rid, "decision": "allow"}, follow_redirects=False)
+    assert r.status_code == 403 and "location" not in r.headers
+    r = c.post("/oauth/authorize", data={"rid": rid, "decision": "allow"}, headers={"origin": "https://evil.example"},
+               follow_redirects=False)
+    assert r.status_code == 403
+
+
+def test_reused_refresh_token_ends_the_sign_in(env, monkeypatch):
+    c, oauth, db = env
+    cid, tok = full_flow(c)
+    new = c.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]}).json()
+    # a quick retry of the old one: refused, the new pair still works
+    assert c.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]}).status_code == 400
+    assert mcp_call(c, new["access_token"], "tools/list").status_code == 200
+    # later, the old one again: someone else has a copy, so everything from that sign-in ends
+    monkeypatch.setattr(oauth, "REUSE_GRACE", -1)
+    assert c.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]}).status_code == 400
+    assert mcp_call(c, new["access_token"], "tools/list").status_code == 401
+    assert c.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": new["refresh_token"]}).status_code == 400
+    with db.db() as con:
+        assert oauth.connected_apps(con) == []
+
+
+def test_refresh_tokens_last_30_days(env):
+    c, oauth, db = env
+    full_flow(c)
+    with db.db() as con:
+        r = con.execute("SELECT created, expires FROM oauth_tokens WHERE kind='refresh'").fetchone()
+    assert r["expires"] - r["created"] == 30 * 86400
+
+
+def test_token_endpoint_pauses_after_many_failures(env):
+    c, *_ = env
+    for _ in range(20):
+        assert c.post("/oauth/token", data={"grant_type": "authorization_code", "code": "x"}).status_code == 400
+    assert c.post("/oauth/token", data={"grant_type": "authorization_code", "code": "x"}).status_code == 429
+
+
+def test_unused_registrations_expire(env, monkeypatch):
+    c, oauth, db = env
+    old = register(c)
+    cid, _ = full_flow(c)
+    with db.db() as con:
+        con.execute("UPDATE oauth_clients SET created=created-90000")
+        con.commit()
+        oauth.forget_unused_clients(con)
+        left = {r[0] for r in con.execute("SELECT client_id FROM oauth_clients")}
+    assert old not in left and cid in left
+
+
+def test_setup_lists_each_approval_with_where_from(env):
+    c, *_ = env
+    full_flow(c)
+    page = c.get("/setup", headers={"cf-connecting-ip": "203.0.113.7"}).text
+    assert "Connected apps" in page and "claude.ai" in page and "Disconnect all" in page
+    assert page.index("Connected apps") < page.index("Spotify")

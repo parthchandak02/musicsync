@@ -166,6 +166,19 @@ SCHEMA = [
         PRIMARY KEY (service, playlist_id, track_id)
     );
     """,
+    # v3: each approval of a connected app, shown on Setup (when, from where); codes carry it
+    """
+    CREATE TABLE oauth_grants (
+        grant_id TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        approved_at REAL NOT NULL,
+        ip TEXT,
+        user_agent TEXT
+    );
+    ALTER TABLE oauth_codes ADD COLUMN grant_id TEXT;
+    INSERT INTO oauth_grants (grant_id, client_id, approved_at)
+        SELECT grant_id, client_id, MIN(created) FROM oauth_tokens GROUP BY grant_id;
+    """,
 ]
 
 
