@@ -247,7 +247,7 @@ def test_disconnect_all_and_password_change_end_tokens(env, monkeypatch):
     assert c.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]}).status_code == 400
     _, tok2 = full_flow(c)
     from musicsync import config
-    monkeypatch.setattr(config, "PASSWORD", "a-new-password-entirely")
+    monkeypatch.setattr(config, "PASSWORD", secrets.token_urlsafe(16))
     assert mcp_call(c, tok2["access_token"], "tools/list").status_code == 401
 
 
