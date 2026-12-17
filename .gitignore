@@ -10,3 +10,11 @@ ux-out/
 secret.key
 backups/
 .claude/
+# Credentials never belong in the repo (also checked by gitleaks in CI)
+*.pem
+*.key
+session.json
+browser.json
+headers*.json
+oauth*.json
+cookies*.txt

@@ -1,0 +1,6 @@
+# Optional: `pre-commit install` blocks a commit that contains a secret.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks
