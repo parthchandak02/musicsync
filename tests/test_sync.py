@@ -321,3 +321,31 @@ def test_covers_and_karaoke_are_not_sent_to_review():
     # other scripts are not judged by artist spelling: "Arijit Singh" may be written अरिजीत सिंह
     hindi = {"title": "Kesariya", "artists": ["अरिजीत सिंह"], "duration_ms": 268000}
     assert matching.score({"title": "Kesariya", "artists": ["Arijit Singh"], "duration_ms": 268000}, hindi) >= matching.REVIEW
+
+
+def test_track_details_do_not_grow_when_saved_again(env):
+    """Songs read back from the database and stored again kept adding a layer of JSON quoting."""
+    from musicsync import db
+    extra = {"explicit": False, "image": "https://i.scdn.co/image/x", "artist_ids": ["a"]}
+    with db.db() as con:
+        db.upsert_track(con, "spotify", {**T("s1", "Lover", "Diljit"), "extra": extra})
+        for _ in range(5):
+            db.upsert_track(con, "spotify", db.track(con, "spotify", "s1"))
+        assert json.loads(con.execute("SELECT extra FROM tracks WHERE service_id='s1'").fetchone()[0]) == extra
+
+
+def test_migration_repairs_grown_track_details(env):
+    from musicsync import db
+    extra = {"explicit": False, "image": "https://i.scdn.co/image/x", "artist_ids": ["a", "b"]}
+    with db.db() as con:
+        for n in range(6):
+            db.upsert_track(con, "spotify", {**T(f"s{n}", "Lover", "Diljit"), "extra": extra})
+            v = json.dumps(extra)
+            for _ in range(n):
+                v = json.dumps(v)
+            con.execute("UPDATE tracks SET extra=? WHERE service_id=?", (v, f"s{n}"))
+        con.execute("PRAGMA user_version=3")
+        con.commit()
+        db.migrate(con)
+        rows = [json.loads(r[0]) for r in con.execute("SELECT extra FROM tracks")]
+        assert rows == [extra] * 6

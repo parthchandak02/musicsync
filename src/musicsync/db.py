@@ -179,6 +179,12 @@ SCHEMA = [
     INSERT INTO oauth_grants (grant_id, client_id, approved_at)
         SELECT grant_id, client_id, MIN(created) FROM oauth_tokens GROUP BY grant_id;
     """,
+    # v4: songs read back from this database were stored with "extra" JSON-encoded once more each
+    # time, doubling its size every sync (one row reached 537 MB). Undo every layer.
+    r"""
+    UPDATE tracks SET extra=trim(replace(extra, '\', ''), '"') WHERE extra LIKE '"%';
+    UPDATE tracks SET extra=NULL WHERE extra IS NOT NULL AND NOT json_valid(extra);
+    """,
 ]
 
 
@@ -265,5 +271,6 @@ def track(con, service, service_id):
         return None
     d = dict(r)
     d["artists"] = uniq(json.loads(d["artists"]))
+    d["extra"] = json.loads(d["extra"]) if d["extra"] else {}   # the same shape upsert_track takes
     d["id"] = d["service_id"]
     return d
