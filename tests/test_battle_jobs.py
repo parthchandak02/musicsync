@@ -433,7 +433,8 @@ def test_plays_ytm_history_with_headers(env, fake_sp, monkeypatch):
     env.jobs.scheduled_plays()
     env.jobs.scheduled_plays()
     rows = plays(env, "ytm")
-    assert [r[1] for r in rows] == ["v1"] and rows[0][3] == "day"
+    assert {r[1]: r[3] for r in rows} == {"v1": "day", "v2": "day"} and len(rows) == 2
+    assert rows[0][2] != rows[1][2]   # today and yesterday, each on its own day
     assert fake_sp.calls == []  # Spotify not connected: not asked
 
 

@@ -601,9 +601,10 @@ def _quota_notes(run: Run, reads: int):
 
 
 def poll_plays() -> int:
-    """Spotify recently played (exact times) + YouTube Music history (day only, optional headers).
+    """Spotify recently played (exact times) + YouTube Music history (day only; needs the home
+    relay signed in, or browser headers).
     Each source is read on its own: one failing never loses the other's plays."""
-    from datetime import datetime
+    from datetime import datetime, timedelta
 
     from . import config
     from .spotify import norm
@@ -629,23 +630,28 @@ def poll_plays() -> int:
                 con.commit()
             except Exception as e:  # noqa: BLE001
                 errors.append(f"Spotify: {type(e).__name__}: {e}")
-        if db.get(con, "ytm_headers"):
+        if ytm_mod.can_read_history(con):
             try:
-                hdr = ytm_mod.headers_client(con)
-                today = datetime.now(config.TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-                for h in hdr.get_history():
-                    if (h.get("played") or "").lower() != "today":
-                        continue
-                    t = ytm_mod.norm(h)
+                def midnight():
+                    return datetime.now(config.TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+                today = midnight()
+                # yesterday as well: songs played after the last look of the day, or while the relay was off
+                days = {"today": today.timestamp(), "yesterday": (today - timedelta(days=1)).timestamp()}
+                history = ytm_mod.read_history(con)
+                if midnight() != today:   # read across midnight: whose "Today" is it? The next look tells
+                    history = []
+                for h in history:
+                    day = days.get((h.get("played") or "").lower())
+                    t = ytm_mod.norm(h) if day else None
                     if not t:
                         continue
                     db.upsert_track(con, "ytm", t)
                     cur = con.execute("INSERT OR IGNORE INTO plays (service, track_id, played_at, precision) VALUES ('ytm',?,?,'day')",
-                                      (t["id"], today))
+                                      (t["id"], day))
                     run.count("ytm_plays", cur.rowcount)
                 con.commit()
             except Exception as e:  # noqa: BLE001 - optional extra: noted, never fails the run
-                run.notes.append(f"YouTube Music history (browser headers) failed: {str(e)[:150]}")
+                run.notes.append(f"YouTube Music history failed: {str(e)[:150]}")
         if errors:
             run.finish("error", "\n".join(errors))
             raise RuntimeError(errors[0])

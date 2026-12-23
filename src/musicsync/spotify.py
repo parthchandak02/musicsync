@@ -93,18 +93,20 @@ class Spotify:
             db.put(self.con, "spotify_token", tok)
         return tok["access_token"]
 
+    patient = True   # False (a page someone is waiting for): fail at once instead of sleeping and retrying
+
     def request(self, method: str, path: str, **kw):
         for attempt in range(6):
             r = self.http.request(method, path, headers={"Authorization": f"Bearer {self._access_token()}"}, **kw)
             if r.status_code == 429:
                 wait = int(r.headers.get("Retry-After", "2") or 2)
-                if wait > 120:  # a long pause (it can be a day): stop asking, carry on tomorrow
+                if wait > 120 or not self.patient:  # a long pause (it can be a day): stop asking, carry on tomorrow
                     if path == "/search":
                         db.put(self.con, "spotify_search_wait", time.time() + wait)
-                    raise RateLimited(f"{method} {path}: Spotify asked to wait {wait // 3600}h {wait % 3600 // 60}m", wait)
+                    raise RateLimited(f"{method} {path}: Spotify asked to wait " + (f"{wait // 3600}h {wait % 3600 // 60}m" if wait >= 60 else f"{wait}s"), wait)
                 time.sleep(wait + 1)
                 continue
-            if r.status_code >= 500 and attempt < 3:
+            if r.status_code >= 500 and attempt < 3 and self.patient:
                 time.sleep(2 * (attempt + 1))
                 continue
             if r.status_code >= 400:

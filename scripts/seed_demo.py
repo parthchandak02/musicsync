@@ -1,8 +1,9 @@
 """Fill a throwaway data dir with believable state for screenshots (MUSICSYNC_DATA_DIR must point at it).
 Cover art is made up here as small gradient SVGs (data: URLs), so screenshots never fetch real images."""
-import json, sys, time
+import json, random, sys, time
+from datetime import datetime
 from urllib.parse import quote
-from musicsync import db
+from musicsync import config, db
 
 HUES = [(160, 200), (12, 40), (265, 300), (200, 230), (330, 20), (45, 90), (180, 140), (290, 340), (100, 160), (220, 280)]
 
@@ -37,15 +38,22 @@ with db.db() as con:
                                                                ["r&b"], ["filmi"], ["pop"], ["filmi", "soundtrack"]]))],
            "tracks": [{"id": f"s{i}", "title": t, "artists": [a], "extra": {"image": cover(i)} if i != 4 else {}}
                       for i, (t, a) in enumerate(SONGS[:8])]}
-    for r in ("short_term", "medium_term", "long_term"):
-        db.put(con, f"top_{r}", top)
+    for i, r in enumerate(("long_term", "medium_term", "short_term")):   # each period in another order, one name of its own
+        a, t = top["artists"][:], top["tracks"][:]
+        for k in range(i):
+            a.insert(k, a.pop(3 + k * 2)); t.insert(1, t.pop(4 + k))
+        if i:
+            a[5] = {"name": ["Glass Animals", "Anuv Jain"][i - 1], "genres": [], "image": cover(20 + i)}
+        db.put(con, f"top_{r}", {**top, "artists": a, "tracks": t})
     now = time.time()
+    today0 = datetime.now(config.TZ).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     for i, (t, a) in enumerate(SONGS):
         s = "spotify" if i % 3 else "ytm"
         db.upsert_track(con, s, {"id": f"t{i}", "title": t, "artists": [a], "duration_ms": 200000,
                                  "extra": {"image": cover(i)} if i != 7 else None})
         con.execute("INSERT INTO likes (service, track_id, first_seen) VALUES (?,?,?)", (s, f"t{i}", now - i * 600))
-        con.execute("INSERT INTO plays VALUES (?,?,?,?,?)", (s, f"t{i}", now - i * 3600, "exact", None))
+        con.execute("INSERT INTO plays VALUES (?,?,?,?,?)", (s, f"t{i}", now - i * 3600 if s == "spotify" else today0 - i // 6 * 86400,
+                                                                "exact" if s == "spotify" else "day", None))
     db.upsert_track(con, "spotify", {"id": "r1", "title": "Channa Mereya", "artists": ["Arijit Singh"], "duration_ms": 289000,
                                      "extra": {"image": cover(5)}})
     db.upsert_track(con, "ytm", {"id": "v9", "title": "Channa Mereya (From \"Ae Dil Hai Mushkil\")", "artists": ["Pritam", "Arijit Singh"],
@@ -77,4 +85,23 @@ with db.db() as con:
         cur = con.execute("INSERT INTO sync_runs (kind, dry_run, started, status) VALUES ('sync',0,?,'running')", (now - 240,))
         db.put(con, "sync_progress", {"run_id": cur.lastrowid, "phase": "Matching liked songs", "detail": "Kesariya by Arijit Singh",
                                       "done": 1240, "total": 3100, "done0": 400, "since": now - 200, "at": now})
+    if "few" not in sys.argv:   # years of made-up likes and three weeks of plays, for Stats
+        rnd = random.Random(7)
+        names = artists + ["Glass Animals", "Jubin Nautiyal", "Ed Sheeran", "Anuv Jain", "Prateek Kuhad", "Odesza", "Bonobo", "Local Natives"]
+        words = "Golden Paper Midnight River Neon Quiet Summer Glass Electric Velvet Distant Silver".split()
+        things = "Hours Lights Garden Signals Roads Weather Letters Echoes Skyline Tides".split()
+        for i in range(620):
+            who, year = rnd.choices(names, [16 - k * .8 for k in range(16)])[0], int(now // 31556952 + 1970) - int(rnd.expovariate(.25))
+            imported = i < 240
+            db.upsert_track(con, "spotify", {"id": f"d{i}", "title": f"{rnd.choice(words)} {rnd.choice(things)}", "artists": [who],
+                                             "duration_ms": rnd.randint(150, 290) * 1000,
+                                             "extra": {"image": cover(i), "release_date": f"{max(1974, year)}-05-01"}})
+            liked = now - 1400 * 86400 + i if imported else now - rnd.uniform(0, 1395) ** 1.0 * 86400
+            con.execute("INSERT INTO likes (service, track_id, first_seen, liked_at) VALUES ('spotify',?,?,?)", (f"d{i}", now, liked))
+        for d in range(22):
+            for _ in range(rnd.choice([0, 3, 6, 9, 14, 20])):
+                hour = rnd.choices(range(24), [1, 1, 0, 0, 0, 0, 1, 4, 7, 6, 4, 3, 3, 4, 5, 6, 6, 7, 8, 9, 10, 9, 6, 3])[0]
+                at = today0 - d * 86400 + hour * 3600 + rnd.randint(0, 3500)
+                if at < now:
+                    con.execute("INSERT OR IGNORE INTO plays VALUES ('spotify',?,?,'exact',NULL)", (f"d{rnd.randint(0, 619)}", at))
 print("seeded")

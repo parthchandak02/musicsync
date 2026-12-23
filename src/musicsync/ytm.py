@@ -315,6 +315,27 @@ def headers_client(con):
     return YTMusic(auth=h)
 
 
+def can_read_history(con) -> bool:
+    """Signed in as a browser: through the home relay, or with headers pasted in Setup."""
+    from . import relay
+    return bool(db.get(con, "ytm_headers")) or (relay.configured() and relay.signed_in(con))
+
+
+def read_history(con) -> list[dict]:
+    """The YouTube Music history, newest first. YouTube groups it by day ("Today"), so it is told
+    the app's time zone: otherwise late plays could land on the wrong day, or on two."""
+    from datetime import datetime
+
+    from . import config
+    c = headers_client(con)
+    if not c:
+        return []
+    client = (getattr(c, "context", None) or {}).get("context", {}).get("client")
+    if client is not None:
+        client.update(timeZone=config.TZ_NAME, utcOffsetMinutes=int(datetime.now(config.TZ).utcoffset().total_seconds() // 60))
+    return c.get_history()
+
+
 def headers_ok(con) -> bool:
     chk = db.get(con, "ytm_headers_check") or {}
     return bool(db.get(con, "ytm_headers")) and bool(chk.get("ok")) and not chk.get("expired")

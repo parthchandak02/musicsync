@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import config, db, jobs, matching, oauth, relay, spotify, sync, ytm
+from . import config, db, jobs, matching, oauth, relay, spotify, stats, sync, ytm
 
 HERE = Path(__file__).parent
 TZ = config.TZ
@@ -73,6 +73,7 @@ def ago(ts):
 
 
 env.filters["ago"] = ago
+env.filters["duration"] = stats.length
 env.filters["n"] = lambda n, word: (f"{n:,}" if isinstance(n, int) else f"{n}") + f" {word}" + ("" if n == 1 else "s")
 env.filters["fromjson"] = lambda s: json.loads(s) if s else {}
 env.globals.update(BASE_URL=config.BASE_URL, AUTH=config.AUTH, sync_at=config.sync_time_label)
@@ -543,43 +544,48 @@ def playlist_toggle(key: str = Form(...), on: str = Form(...), f: str = Form("al
     return RedirectResponse(f"/playlists?f={quote(f)}", status_code=303)
 
 
+TOP_RETRY = 600                       # seconds before asking again after Spotify failed
+_top_failed: dict[str, tuple] = {}    # period -> (when, why)
+
+
+def spotify_top(con, period: str) -> dict:
+    """Spotify's own top 20 for a period, asked at most every 6 hours. A failed refresh keeps the
+    last good list and waits before the next try."""
+    cache = db.get(con, f"top_{period}")
+    at, why = _top_failed.get(period, (0, ""))
+    if time.time() - at < TOP_RETRY:
+        return {**(cache or {}), "err": why}
+    if not cache or time.time() - cache["at"] > 6 * 3600:
+        try:
+            sp = spotify.Spotify(con)
+            sp.patient = False
+            cache = {"at": time.time(),
+                     "tracks": [spotify.norm(t) for t in sp.top("tracks", period, 20)],
+                     "artists": [{"name": a["name"], "genres": a.get("genres", [])[:2],
+                                  "image": (a.get("images") or [{}])[0].get("url")} for a in sp.top("artists", period, 20)]}
+            db.put(con, f"top_{period}", cache)
+        except Exception as e:  # noqa: BLE001
+            _top_failed[period] = (time.time(), str(e)[:200])
+            return {**(cache or {}), "err": str(e)[:200]}
+    return cache
+
+
 @app.get("/stats", response_class=HTMLResponse)
 def stats_page(range: str = "medium_term"):
-    if range not in ("short_term", "medium_term", "long_term"):
+    if range not in stats.PERIOD:
         range = "medium_term"
     with db.db() as con:
-        top = {}
-        err = None
+        data = stats.overview(con)
         connected_sp = bool(db.get(con, "spotify_token"))
-        if connected_sp:
-            cache = db.get(con, f"top_{range}")
-            if not cache or time.time() - cache["at"] > 6 * 3600:
-                try:
-                    sp = spotify.Spotify(con)
-                    cache = {"at": time.time(),
-                             "tracks": [spotify.norm(t) for t in sp.top("tracks", range, 20)],
-                             "artists": [{"name": a["name"], "genres": a.get("genres", [])[:2],
-                                          "image": (a.get("images") or [{}])[0].get("url")} for a in sp.top("artists", range, 20)]}
-                    db.put(con, f"top_{range}", cache)
-                except Exception as e:  # noqa: BLE001
-                    err = str(e)[:200]
-            top = cache or {}
-        plays = {r["service"]: r["n"] for r in con.execute("SELECT service, COUNT(*) n FROM plays GROUP BY service")}
-        recent = [dict(r) | {"artists": json.loads(r["artists"])} for r in con.execute("""
-            SELECT p.played_at, p.service, t.title, t.artists, t.extra FROM plays p
-            JOIN tracks t ON t.service=p.service AND t.service_id=p.track_id
-            ORDER BY p.played_at DESC LIMIT 15""")]
-        week = con.execute("""SELECT t.artists, COUNT(*) n FROM plays p JOIN tracks t ON t.service=p.service AND t.service_id=p.track_id
-                              WHERE p.played_at > ? GROUP BY t.artists""", (time.time() - 7 * 86400,)).fetchall()
-        by_artist: dict[str, int] = {}
-        for r in week:
-            for a in json.loads(r["artists"])[:1]:
-                by_artist[a] = by_artist.get(a, 0) + r["n"]
-        week_artists = sorted(by_artist.items(), key=lambda x: -x[1])[:10]
-        likes = {r["service"]: r["n"] for r in con.execute(
-            "SELECT service, COUNT(*) n FROM likes WHERE removed_at IS NULL GROUP BY service")}
-    return page("stats.html", top=top, err=err, rng=range, plays=plays, recent=recent, connected=connected_sp,
-                week_artists=week_artists, likes=likes, nav="stats")
+        top = spotify_top(con, range) if connected_sp else {}
+        longer = stats.LONGER.get(range)
+        past = spotify_top(con, longer) if connected_sp and longer and not top.get("err") else {}
+    lists = {"artists": stats.moves(top.get("artists", []), past.get("artists"), lambda a: a["name"].casefold()),
+             "tracks": stats.moves(top.get("tracks", []), past.get("tracks"),
+                                   lambda t: (t["title"].casefold(), (t["artists"] or [""])[0].casefold()))}
+    return page("stats.html", s=data, top=lists, err=top.get("err"), top_at=top.get("at"), rng=range, periods=stats.PERIOD,
+                longer=stats.PERIOD.get(longer),
+                connected=connected_sp, nav="stats")
 
 
 # --- setup and sign-in ------------------------------------------------------------------------

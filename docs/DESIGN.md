@@ -57,6 +57,20 @@ Added in the Dec 2026 polish pass:
 - Page titles 44 px serif on wide screens, 36 px on phones; stat numbers 34 px (Home 60 px).
 - Playlists use two columns of rows from 980 px.
 
+Added for the Stats page (Dec 2026):
+- **Column chart** `columns(chart, first)` in templates/charts.html, numbers from `stats.columns()`:
+  server-drawn SVG with x in % and y in px, so text stays sharp at any width and nothing needs an
+  inline style. One colour (accent), two hairlines, a round axis top. `thick` (7 or so columns)
+  writes the value on each column instead of an axis.
+- `.tip` readout: pointer, tap and arrow keys show the value first, then what it is; it sits beside
+  the column, the others fade. `.nums`: the same values as a table behind "Numbers", on every chart.
+- `bars()`: picture, name, bar against the longest, count. `.years`: a card per year.
+- `.move`: ▲▼ and places against the longer Spotify list, nothing when it is not on
+  it (the list has 20 places: missing from it is not "new").
+- `.more`: lists start short (5 rows), the rest behind "6 to 20".
+- `.tiles.notes`: a number with what it covers under it. `.foot`: one muted line with what is
+  counted and what is left out. Side by side panels stretch to one bottom edge (`.cols.even`).
+
 Screenshots always come from `scripts/seed_demo.py` data
 (made-up gradient covers as data: URLs; `relay` and `running` args add the Mac route and a sync in
 progress), never the live site.
@@ -67,6 +81,13 @@ progress), never the live site.
 - Setup: one panel per service, numbered steps with copy fields and direct links; a step gets a
   ✓ from the server once done. Connected services fold their steps away. Saved keys are shown
   masked with Replace; never echoed back.
+
+- Stats: totals, then taste (likes per month, each year's artists, most liked artists, release
+  years), Spotify's top lists, then logged listening. What is counted, in `stats.py`: a song on both
+  services once; only likes the person made in anything dated; a library moved in on one day is
+  left out and named; hours and weekdays from exact-time plays, hours after 7 days with plays, weekdays after 28 days of logging; this week
+  against last only for services logged through both. Every
+  number says its service and its period. No claim the log is too short for.
 
 ## Checks
 `ux-check.json` + `scripts/deploy.sh` (390, 1024, 1440 px; dark and light).

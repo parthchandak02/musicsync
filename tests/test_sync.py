@@ -106,9 +106,11 @@ def test_sync_adds_both_ways_and_respects_removals(env):
 
 
 def test_password_sign_in(tmp_path, monkeypatch):
+    import secrets
+    pw = secrets.token_urlsafe(16)   # made up per run: no password literal in the repo
     monkeypatch.setenv("MUSICSYNC_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MUSICSYNC_AUTH", "password")
-    monkeypatch.setenv("MUSICSYNC_PASSWORD", "open sesame")
+    monkeypatch.setenv("MUSICSYNC_PASSWORD", pw)
     monkeypatch.setenv("MUSICSYNC_SCHEDULER", "0")
     from musicsync import config, db, jobs, web
     for m in (db, config, jobs, web):
@@ -120,7 +122,7 @@ def test_password_sign_in(tmp_path, monkeypatch):
     assert c.post("/sync", data={"dry": "1"}, follow_redirects=False).status_code == 401
     r = c.post("/login", data={"password": "nope", "next": "/setup"}, follow_redirects=False)
     assert "Wrong" in r.headers["location"] or "Wrong%20password" in r.headers["location"]
-    r = c.post("/login", data={"password": "open sesame", "next": "/setup"}, follow_redirects=False)
+    r = c.post("/login", data={"password": pw, "next": "/setup"}, follow_redirects=False)
     assert r.headers["location"] == "/setup"
     assert c.get("/setup").status_code == 200
     # a cross-site POST is refused even when signed in
