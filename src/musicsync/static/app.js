@@ -39,3 +39,41 @@ if (live) {
   };
   setTimeout(tick, 3000);
 }
+
+// Column charts: point, tap or use the arrow keys to read one column. The same values are in the
+// table under "Numbers", so nothing here is the only way to a number.
+document.querySelectorAll("[data-chart]").forEach((chart) => {
+  const hits = [...chart.querySelectorAll(".hit")], tip = chart.querySelector(".tip"), svg = chart.querySelector(".plot > svg");
+  const [value, label, note] = tip.children;
+  let at = -1;
+  const show = (i) => {
+    if (i === at || !hits[i]) return;
+    at = i;
+    const d = hits[i].dataset;
+    value.textContent = d.text; label.textContent = d.label; note.textContent = d.note || "";
+    tip.hidden = false;
+    chart.classList.add("reading");
+    chart.querySelectorAll(".col").forEach((c) => c.classList.toggle("on", +c.dataset.i === i));
+    const box = svg.getBoundingClientRect(), left = box.left - chart.getBoundingClientRect().left + box.width * d.mid / 100;
+    const gap = 12, w = tip.offsetWidth;   // beside the column, so it never covers it
+    tip.style.left = `${Math.max(0, left + gap + w <= chart.clientWidth ? left + gap : left - gap - w)}px`;
+  };
+  const hide = () => { at = -1; tip.hidden = true; chart.classList.remove("reading"); };
+  const read = (e) => {
+    const box = svg.getBoundingClientRect();
+    show(Math.min(hits.length - 1, Math.max(0, Math.floor((e.clientX - box.left) / box.width * hits.length))));
+  };
+  svg.addEventListener("pointermove", read);
+  svg.addEventListener("pointerdown", read);
+  svg.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hide(); });
+  svg.addEventListener("pointercancel", hide);   // the finger is scrolling the page
+  document.addEventListener("pointerdown", (e) => { if (!svg.contains(e.target)) hide(); });
+  chart.addEventListener("keydown", (e) => {
+    const to = { ArrowRight: at + 1, ArrowLeft: at < 0 ? hits.length - 1 : at - 1, Home: 0, End: hits.length - 1 }[e.key];
+    if (e.key === "Escape") return hide();
+    if (to === undefined) return;
+    e.preventDefault();
+    show(Math.min(hits.length - 1, Math.max(0, to)));
+  });
+  chart.addEventListener("blur", hide);
+});

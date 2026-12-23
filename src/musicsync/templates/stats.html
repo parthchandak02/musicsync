@@ -1,27 +1,57 @@
-{% extends "base.html" %}{% block main %}
-<div class="pagehead"><h1>Stats</h1>
-<nav class="seg" aria-label="Period">
-<a href="?range=short_term" {% if rng=='short_term' %}aria-current="page"{% endif %}>4 weeks</a>
-<a href="?range=medium_term" {% if rng=='medium_term' %}aria-current="page"{% endif %}>6 months</a>
-<a href="?range=long_term" {% if rng=='long_term' %}aria-current="page"{% endif %}>All time</a></nav></div>
-{% if err %}<p class="note bad">Spotify did not answer: {{ err }}</p>{% endif %}
-<section class="panel"><dl class="tiles first">
-<div><dt><span class="svc sp"></span>Spotify likes</dt><dd>{{ '{:,}'.format(likes.spotify) if likes.get('spotify') is not none else '–' }}</dd></div>
-<div><dt><span class="svc yt"></span>YouTube likes</dt><dd>{{ '{:,}'.format(likes.ytm) if likes.get('ytm') is not none else '–' }}</dd></div>
-<div><dt>Plays logged</dt><dd>{{ '{:,}'.format(plays.get('spotify',0) + plays.get('ytm',0)) }}</dd></div>
-</dl></section>
+{% extends "base.html" %}{% from "charts.html" import columns, bars, move %}{% block title %}Stats · Music sync{% endblock %}{% block main %}
+{% set SHOW = 5 %}{% set h, heard, charts = s.history, s.heard, s.charts %}
+<div class="pagehead"><h1>Stats</h1></div>
+<section class="panel" aria-label="In total"><dl class="tiles first notes">
+<div><dt>Songs you like</dt><dd>{{ '{:,}'.format(s.songs) }}</dd><dd class="sub">{% if s.songs %}{{ s.library_ms|duration }}, each song once{% else %}Shows after the first sync{% endif %}</dd></div>
+<div><dt>Artists</dt><dd>{{ '{:,}'.format(s.artists) }}</dd><dd class="sub">On those songs</dd></div>
+<div><dt>Plays logged</dt><dd>{{ '{:,}'.format(heard.n) }}</dd><dd class="sub">{% if heard.n %}Since {{ heard.first }}{% else %}Checked every 30 minutes{% endif %}</dd></div>
+<div><dt>Length of plays</dt><dd>{{ heard.ms|duration if heard.n else '–' }}</dd><dd class="sub">{% if heard.n %}If each played in full{% else %}Adds up as plays are logged{% endif %}</dd></div>
+</dl>
+<p class="split"><span><span class="svc sp"></span>Spotify {{ '{:,}'.format(s.likes.get('spotify', 0)) }} likes</span><span><span class="svc yt"></span>YouTube Music {{ '{:,}'.format(s.likes.get('ytm', 0)) }} likes</span></p></section>
+
+{% if charts.months %}
+<section class="panel"><div class="ph"><h2>Songs you liked over time</h2><span class="r">per month</span></div>
+<div class="pc">{{ columns(charts.months, 'Month') }}</div>
+<ul class="years">{% for y in h.years[:8] %}<li><div class="yh"><h3>{{ y.year }}</h3><small>{{ y.n|n('song') }}{% if y.so_far %} so far{% endif %}</small></div>
+{% if y.artists %}<ol>{% for a in y.artists %}<li>{{ art(a.image, a.name, 'sm') }}<span class="grow">{{ a.name }}</span><span class="num">{{ a.n }}<span class="sr"> songs</span></span></li>{% endfor %}</ol>{% else %}<p class="muted">No artist liked twice{{ ' yet' if y.so_far }}</p>{% endif %}</li>{% endfor %}</ul>
+<p class="foot">{{ '{:,}'.format(h.n) }} Spotify likes you made yourself, by the date you liked them.{% for i in h.imports %} The {{ '{:,}'.format(i.n) }} added in one go on {{ i.day }} are left out.{% endfor %} YouTube Music gives no dates.</p></section>
+{% endif %}
+
+{% if s.top_liked %}<div class="cols even">
+<section class="panel"><div class="ph"><h2>Most liked artists</h2><span class="r">songs, both services</span></div>{{ bars(s.top_liked[:SHOW], 'songs', s.top_liked[0].n) }}{% if s.top_liked|length > SHOW %}<details class="more"><summary class="btn small">{{ icon("plus") }}{{ SHOW + 1 }} to {{ s.top_liked|length }}<span class="sr"> artists</span></summary>{{ bars(s.top_liked[SHOW:], "songs", s.top_liked[0].n) }}</details>{% endif %}</section>
+{% if charts.released %}<section class="panel"><div class="ph"><h2>When your music came out</h2><span class="r">songs by year</span></div>
+<div class="pc">{{ columns(charts.released, 'Released') }}</div><p class="foot">Album dates from Spotify, so reissues count as newer.</p></section>{% endif %}
+</div>{% endif %}
+
+<div class="pagehead sect" id="top"><h2>Your Spotify top</h2>
+<nav class="seg" aria-label="Period">{% for k, label in periods.items() %}<a href="?range={{ k }}#top" {% if rng==k %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav></div>
+{% if err %}<p class="note bad">Spotify did not answer: {{ err }}{% if top_at %} Showing the list from {{ top_at|when }}.{% endif %}</p>{% endif %}
 <div class="cols">
-<section class="panel"><div class="ph"><h2>Top artists</h2></div>
-{% if top.artists %}<ol class="rank">{% for a in top.artists %}<li>{{ art(a.image, a.name, 'round') }}<span class="grow"><b>{{ a.name }}</b>{% if a.genres %}<small>{{ a.genres|join(', ') }}</small>{% endif %}</span></li>{% endfor %}</ol>
+{% for key, title in (('artists', 'Artists'), ('tracks', 'Songs')) %}
+<section class="panel"><div class="ph"><h2>{{ title }}</h2>{% if top[key]|selectattr("move")|list %}<span class="r">place against {{ longer|lower }}</span>{% endif %}</div>
+{% macro row(x) %}<li>{{ art(x.image if key == 'artists' else x.extra|cover, x.name or x.title, 'round' if key == 'artists' else '') }}<span class="grow"><b>{{ x.name or x.title }}</b>{% if key == 'tracks' %}<small>{{ x.artists|join(', ') }}</small>{% endif %}</span>{{ move(x.move, longer) }}</li>{% endmacro %}
+{% if top[key] %}<ol class="rank">{% for x in top[key][:SHOW] %}{{ row(x) }}{% endfor %}</ol>
+{% if top[key]|length > SHOW %}<details class="more"><summary class="btn small">{{ icon('plus') }}{{ SHOW + 1 }} to {{ top[key]|length }}<span class="sr"> {{ title|lower }}</span></summary><ol class="rank from5">{% for x in top[key][SHOW:] %}{{ row(x) }}{% endfor %}</ol></details>{% endif %}
 {% else %}<p class="empty">{{ 'Nothing from Spotify for this period yet.' if connected else 'Shows once Spotify is connected.' }}</p>{% endif %}</section>
-<section class="panel"><div class="ph"><h2>Top songs</h2></div>
-{% if top.tracks %}<ol class="rank">{% for t in top.tracks %}<li>{{ art(t.extra|cover, t.title) }}<span class="grow"><b>{{ t.title }}</b><small>{{ t.artists|join(', ') }}</small></span></li>{% endfor %}</ol>
-{% else %}<p class="empty">{{ 'Nothing from Spotify for this period yet.' if connected else 'Shows once Spotify is connected.' }}</p>{% endif %}</section>
-<section class="panel"><div class="ph"><h2>This week</h2><span class="r">plays</span></div>
-{% if week_artists %}{% set most = week_artists[0][1] %}<ul class="rows compact">{% for a, n in week_artists %}<li><span class="grow">{{ a }}</span><span class="bar"><progress max="{{ most }}" value="{{ n }}" aria-hidden="true"></progress><span class="num">{{ n }}</span></span></li>{% endfor %}</ul>
-{% else %}<p class="empty">Plays are logged every 30 minutes once connected.</p>{% endif %}</section>
-<section class="panel"><div class="ph"><h2>Recently played</h2></div>
-{% if recent %}<ul class="rows">{% for p in recent %}<li><span class="badge">{{ art(p.extra|cover, p.title, 'sm') }}<span class="svc {{ 'sp' if p.service=='spotify' else 'yt' }}" title="{{ 'Spotify' if p.service=='spotify' else 'YouTube Music' }}"></span></span><span class="grow"><b>{{ p.title }}</b><small>{{ p.artists|join(', ') }}</small></span><small class="when">{{ p.played_at|when }}</small></li>{% endfor %}</ul>
-{% else %}<p class="empty">Nothing logged yet.</p>{% endif %}</section>
+{% endfor %}
 </div>
+
+<div class="pagehead sect"><h2>Your listening</h2>{% if heard.since %}<p class="since">{% if heard.since.spotify %}<span><span class="svc sp"></span>Spotify since {{ heard.since.spotify }}</span>{% endif %}{% if heard.since.ytm %}<span><span class="svc yt"></span>YouTube Music since {{ heard.since.ytm }}</span>{% endif %}</p>{% endif %}</div>
+{% if heard.n %}
+<div class="cols even">
+<section class="panel"><div class="ph"><h2>Plays per day</h2></div>
+<p class="lead"><b>{{ heard.week.n }}</b> in the last 7 days{% if heard.week.before is not none %}{% if heard.week.only %} · {{ 'Spotify' if heard.week.only == 'spotify' else 'YouTube Music' }} {{ heard.week.fair }}, against {{ heard.week.before }} in the 7 before{% else %}, {{ heard.week.before }} in the 7 before{% endif %}{% endif %}</p>
+<div class="pc">{{ columns(charts.days, 'Day') }}</div>{% if heard.since.ytm %}<p class="foot">YouTube Music plays: each song once a day.</p>{% endif %}</section>
+<section class="panel"><div class="ph"><h2>Artists, last 7 days</h2><span class="r">plays</span></div>
+{% if heard.week.artists %}{{ bars(heard.week.artists, 'plays', heard.week.artists[0].n) }}{% else %}<p class="empty">No plays in the last 7 days.</p>{% endif %}</section>
+</div>
+{% if charts.hours %}<div class="{{ 'cols even' if charts.weekdays }}">
+<section class="panel"><div class="ph"><h2>Time of day</h2><span class="r">{{ s.zone }}</span></div><div class="pc">{{ columns(charts.hours, 'Hour') }}</div>
+<p class="foot">{{ heard.exact|n('Spotify play') }} on {{ heard.exact_days|n('day') }}.{% if heard.weekdays_on %} Days of the week show from {{ heard.weekdays_on }}.{% endif %}</p></section>
+{% if charts.weekdays %}<section class="panel"><div class="ph"><h2>Day of the week</h2></div><div class="pc">{{ columns(charts.weekdays, 'Day') }}</div></section>{% endif %}
+</div>
+{% else %}<p class="hint">{{ icon('info') }}<span>Time of day shows after 7 days with Spotify plays.</span></p>{% endif %}
+<section class="panel"><div class="ph"><h2>Recently played</h2></div>
+<ul class="rows two">{% for p in s.recent %}<li><span class="badge">{{ art(p|cover, p.title, 'sm') }}<span class="svc {{ 'sp' if p.service=='spotify' else 'yt' }}" title="{{ 'Spotify' if p.service=='spotify' else 'YouTube Music' }}"></span></span><span class="grow"><b>{{ p.title }}</b><small>{{ p.artists|join(', ') }}</small></span><small class="when">{{ p.when_day }}{% if p.exact %}<br>{{ p.clock }}{% endif %}</small></li>{% endfor %}</ul></section>
+{% else %}<section class="panel"><p class="empty first">Nothing logged yet. Plays are checked every 30 minutes once Spotify is connected.</p></section>{% endif %}
 {% endblock %}
