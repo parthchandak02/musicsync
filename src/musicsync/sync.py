@@ -118,9 +118,10 @@ def _write_ok(run: Run, n=1) -> bool:
 
 
 # ---------------------------------------------------------------------------------------------
-def record_likes(con, service, tracks: list[dict], liked_at: dict | None = None, mark_removed=True) -> set[str]:
+def record_likes(con, service, tracks: list[dict], liked_at: dict | None = None, mark_removed=True,
+                 seen_before: set | None = None) -> set[str]:
     """mark_removed=False when the list is an older saved copy: a song missing from it is not
-    necessarily un-liked."""
+    necessarily un-liked. With seen_before, only songs in it can count as un-liked."""
     now = db.now()
     ids = set()
     for t in tracks:
@@ -130,7 +131,7 @@ def record_likes(con, service, tracks: list[dict], liked_at: dict | None = None,
                        ON CONFLICT(service, track_id) DO UPDATE SET removed_at=NULL""",
                     (service, t["id"], now, (liked_at or {}).get(t["id"])))
     for r in con.execute("SELECT track_id FROM likes WHERE service=? AND removed_at IS NULL", (service,)).fetchall():
-        if mark_removed and r["track_id"] not in ids:
+        if mark_removed and r["track_id"] not in ids and (seen_before is None or r["track_id"] in seen_before):
             con.execute("UPDATE likes SET removed_at=? WHERE service=? AND track_id=?", (now, service, r["track_id"]))
     con.commit()
     return ids
@@ -174,9 +175,9 @@ def sync_likes(run: Run, sp: Spotify, ytm: YTM):
     yt_tracks = ytm.liked()
     sp_ids = record_likes(run.con, "spotify", sp_tracks, sp_when)
     stale = getattr(ytm, "stale_at", None)
-    yt_ids = record_likes(run.con, "ytm", yt_tracks, mark_removed=not stale)
-    if stale:   # keep every like we know of, saved copy or not
-        yt_ids |= {r["track_id"] for r in run.con.execute("SELECT track_id FROM likes WHERE service='ytm' AND removed_at IS NULL")}
+    yt_ids = record_likes(run.con, "ytm", yt_tracks, mark_removed=not stale, seen_before=getattr(ytm, "liked_before", None))
+    # every like we know of, also from a saved copy or the other route: never like those again
+    yt_ids |= {r["track_id"] for r in run.con.execute("SELECT track_id FROM likes WHERE service='ytm' AND removed_at IS NULL")}
     run.counts["spotify_likes"] = len(sp_ids)
     run.counts["ytm_likes"] = len(yt_ids)
 
