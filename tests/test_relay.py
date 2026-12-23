@@ -565,3 +565,55 @@ def test_library_is_read_through_the_relay_when_signed_in(env, monkeypatch):
         assert [p["playlistId"] for p in y._lists] == ["PLmine"] and y.stale_at is None
         assert [t["id"] for t in y._items["PLmine"]] == ["v2"] and y._items[ytm.LIKED][0]["title"] == "Yellow"
         assert db.get(con, "ytm_library")["cost"] == 0
+
+
+def _reader(ytm, con, liked, playlists):
+    class Inner:
+        def get_liked_songs(self, limit=None):
+            return {"tracks": [{"videoId": f"v{i}", "title": f"S{i}", "artists": [{"name": "A"}]} for i in range(liked)]}
+
+        def get_library_playlists(self, limit=None):
+            return [{"playlistId": p, "title": p} for p in playlists]
+
+        def get_playlist(self, pid, limit=None):
+            return {"owned": True, "title": pid, "tracks": []}
+    y = ytm.YTM.__new__(ytm.YTM)
+    y.con, y.notes, y.preview, y._hdr = con, [], False, None
+    y._inner, y._inner_tried, y._retry_at, y._hdr_tried = Inner(), True, 0.0, True
+    y._items, y._lists, y._raw, y._index, y.stale_at = {}, None, {}, None, None
+    return y
+
+
+def test_half_a_library_from_the_relay_is_refused(env):
+    """Dec 22: the sign-in dropped mid-read; 0 playlists and half the likes were taken as real."""
+    db, relay, ytm, _ = env
+    pls = [f"PL{i}" for i in range(10)]
+    with db.db() as con:
+        for p in pls:
+            con.execute("INSERT INTO playlist_links (spotify_id, ytm_id, name, created) VALUES (?,?,?,0)", ("s" + p, p, p))
+        saved = {"at": 1, "cost": 0, "lists": [], "items": {ytm.LIKED: [f"v{i}" for i in range(200)]}}
+        db.put(con, "ytm_library", saved)
+        for liked, lists in ((200, []), (200, pls[:4]), (100, pls)):
+            y = _reader(ytm, con, liked, lists)
+            assert not y._load_via_relay()
+            assert "only part" in y.notes[0] and y._inner is None and y._lists is None
+            assert db.get(con, "ytm_library") == saved      # the last good copy stays
+        y = _reader(ytm, con, 190, pls[1:])                 # a few changes of your own are fine
+        assert y._load_via_relay() and len(y._lists) == 9
+
+
+def test_a_like_only_one_route_shows_is_not_an_unlike(env):
+    """The official API lists plain videos the relay leaves out; switching routes is no un-like."""
+    db, relay, ytm, sync = env
+    from musicsync import sync
+    with db.db() as con:
+        def read(route, ids):
+            y = _reader(ytm, con, 0, [])
+            y._items = {ytm.LIKED: [{"id": i, "title": i, "artists": ["A"]} for i in ids]}
+            y._note_likes(route)
+            sync.record_likes(con, "ytm", y._items[ytm.LIKED], seen_before=y.liked_before)
+            return {r[0] for r in con.execute("SELECT track_id FROM likes WHERE removed_at IS NOT NULL")}
+        assert read("api", ["a", "b", "video"]) == set()
+        assert read("relay", ["a", "b"]) == set()        # never shown by the relay
+        assert read("relay", ["a"]) == {"b"}             # the relay had it, now it is gone: taken back
+        assert read("api", ["a"]) == {"b", "video"}

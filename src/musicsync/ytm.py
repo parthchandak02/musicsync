@@ -48,6 +48,10 @@ class PartialAdd(Exception):
         self.done = done
 
 
+class IncompleteRead(YTMError):
+    """The relay returned only part of the library."""
+
+
 class QuotaOut(YTMError):
     """The daily YouTube quota (our safety margin) is used up."""
 
@@ -395,6 +399,7 @@ class YTM:
         self._inner_tried = False
         self._retry_at = 0.0     # relay offline: try it again from this time (same run)
         self.notes: list[str] = []  # why free writes / searches stopped, for the run summary
+        self.liked_before = None   # likes this same route saw last time (see _note_likes)
         self.stale_at = None   # set when the library comes from the last saved read, not YouTube
 
     def close(self):
@@ -475,6 +480,7 @@ class YTM:
                 raise
             return self._use_saved(saved)
         self.stale_at = None
+        self._note_likes("api")
         db.put(self.con, "ytm_library", {"at": time.time(), "cost": quota(self.con)["used"] - before, "lists": self._lists,
                                          "items": {pid: [t["id"] for t in items] for pid, items in self._items.items()}})
 
@@ -498,18 +504,41 @@ class YTM:
                 raw[pid] = {t["videoId"] for t in tracks if t.get("videoId")}
                 items[pid] = _uniq_songs(tracks)
                 lists.append({"playlistId": pid, "title": pl.get("title") or p.get("title") or "", "owned": True})
+            self._check_complete(len(liked), {p["playlistId"] for p in lists})
         except Exception as e:  # noqa: BLE001 - the official API reads it instead
             self._inner_failed(e, "library read")
             return False
         raw[LIKED] = {t["videoId"] for t in liked if t.get("videoId")}
         items[LIKED] = _uniq_songs(liked)
         self._lists, self._items, self._raw, self._index, self.stale_at = lists, items, raw, None, None
+        self._note_likes("relay")
         for songs in items.values():
             for t in songs:
                 db.upsert_track(self.con, "ytm", t)
         db.put(self.con, "ytm_library", {"at": time.time(), "cost": 0, "lists": lists,
                                          "items": {pid: [t["id"] for t in songs] for pid, songs in items.items()}})
         return True
+
+    def _check_complete(self, liked: int, lists: set[str]) -> None:
+        """When the sign-in drops halfway, YouTube answers with an empty or cut-off library instead of
+        an error (Dec 22: no playlists, 1,500 of 3,066 likes). Taken as real, that would mark every
+        playlist as deleted and create copies, so such a read is refused."""
+        linked = {r["ytm_id"] for r in self.con.execute("SELECT ytm_id FROM playlist_links WHERE enabled=1")}
+        found = len(linked & lists)
+        if len(linked) >= 4 and found < len(linked) / 2:
+            raise IncompleteRead(f"{found} of {len(linked)} paired playlists")
+        before = len(((db.get(self.con, "ytm_library") or {}).get("items") or {}).get(LIKED) or [])
+        if before >= 100 and liked < before * 0.8:
+            raise IncompleteRead(f"{liked} of {before} liked songs")
+
+    def _note_likes(self, route: str) -> None:
+        """The two routes never list quite the same likes (the official API also has several hundred
+        plain videos). So a like only counts as taken back when the route that listed it last time
+        no longer does, not when the other route never showed it."""
+        seen = db.get(self.con, "ytm_likes_seen") or {}
+        self.liked_before = set(seen.get(route) or [])
+        seen[route] = [t["id"] for t in self._items[LIKED]]
+        db.put(self.con, "ytm_likes_seen", seen)
 
     def _use_saved(self, saved):
         self.stale_at = saved["at"]
@@ -612,6 +641,8 @@ class YTM:
             msg = "YouTube asked the home relay to slow down; the rest goes through the official API."
         elif isinstance(e, relay.RelayError):
             msg = f"Home relay unavailable ({e}); using the official API."
+        elif isinstance(e, IncompleteRead):
+            msg = f"Your Mac returned only part of your YouTube library ({e}); it was read through the official API instead."
         else:
             msg = f"YouTube Music {what} through the relay failed ({type(e).__name__}); using the official API."
         if msg not in self.notes:
