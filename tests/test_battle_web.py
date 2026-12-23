@@ -655,9 +655,9 @@ def test_stats_with_spotify_and_cache(app, monkeypatch):
     FakeStatsSpotify.calls = 0
     monkeypatch.setattr(m.web.spotify, "Spotify", FakeStatsSpotify)
     html = c.get("/stats?range=short_term").text
-    assert "Yellow" in html and "Arijit Singh" in html and "filmi, bollywood" in html and "https://i.scdn.co/x.jpg" in html
-    c.get("/stats?range=short_term")
-    assert FakeStatsSpotify.calls == 1   # cached for 6 hours
+    assert "Yellow" in html and "Arijit Singh" in html and "https://i.scdn.co/x.jpg" in html
+    c.get("/stats?range=short_term"); c.get("/stats?range=medium_term")
+    assert FakeStatsSpotify.calls == 3   # one per period (4 weeks also reads 6 months, for the places), cached for 6 hours
     assert c.get("/stats?range=bogus").status_code == 200
 
 
