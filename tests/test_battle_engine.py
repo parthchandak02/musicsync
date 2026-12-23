@@ -1181,3 +1181,31 @@ def test_preview_counts_unchanged_by_quota_left(env, monkeypatch):
     install(monkeypatch, sync, sp, yt)
     _, s = summary(db, sync.run_sync(True))
     assert s["liked_on_ytm"] == 1 and s["ytm_planned"] == 1 and s.get("ytm_pending", 0) == 0
+
+
+def test_new_songs_are_copied_oldest_added_first(env):
+    """A YouTube playlist that puts new songs on top was copied top down: the newest arrived first."""
+    db, matching, sync = env
+    songs = [T(f"y{i}", f"Song number {i}", "Artist") for i in range(4)]
+    cat = [T(f"s{i}", f"Song number {i}", "Artist") for i in range(4)]
+    sp = Sp(lists={"spP": {"name": "Mix", "items": []}}, catalog=cat)
+    yt = Yt(lists={"ytP": {"name": "Mix", "items": songs[::-1]}}, catalog=songs)
+    yt.added_at = lambda pid: {"y0": "2024-01-01", "y1": "2024-02-01", "y2": "2025-01-01"}   # y3: not known
+    with db.db() as con:
+        me(db, con)
+        link(con, "spP", "ytP", "Mix")
+        one_pass(sync, con, sp, yt)
+    assert sp.added["spP"] == ["s0", "s1", "s2", "s3"]
+
+
+def test_spotify_songs_get_their_own_added_time(env, monkeypatch):
+    from musicsync import spotify
+    sent, waits = [], []
+    monkeypatch.setattr(spotify.time, "sleep", waits.append)
+    sp = spotify.Spotify.__new__(spotify.Spotify)
+    sp.request = lambda m, path, json=None: sent.append(len(json["uris"]))
+    sp.add_to_playlist("p", ["a", "b", "c"])
+    assert sent == [1, 1, 1] and len(waits) == 2
+    sent.clear()
+    sp.add_to_playlist("p", [str(i) for i in range(230)])
+    assert sent == [100, 100, 30]

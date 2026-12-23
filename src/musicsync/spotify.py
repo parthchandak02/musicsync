@@ -165,11 +165,13 @@ class Spotify:
             if all(out):
                 return out
         try:
-            out = []
+            out, added = [], {}
             for it in self.pages(f"/playlists/{playlist_id}/items", limit=100, additional_types="track"):
                 t = it.get("item") or it.get("track")
                 if t and t.get("id") and t.get("type", "track") == "track" and not it.get("is_local"):
                     out.append(norm(t))
+                    if it.get("added_at"):
+                        added.setdefault(t["id"], it["added_at"])
         except RateLimited:
             if not saved:
                 raise
@@ -177,8 +179,12 @@ class Spotify:
             return [t for t in (db.track(self.con, "spotify", i) for i in saved["ids"]) if t]
         for t in out:
             db.upsert_track(self.con, "spotify", t)
-        db.put(self.con, key, {"snapshot_id": snap, "ids": [t["id"] for t in out]})
+        db.put(self.con, key, {"snapshot_id": snap, "ids": [t["id"] for t in out], "added": added})
         return out
+
+    def added_at(self, playlist_id) -> dict[str, str]:
+        """{song: when it was added} from the last read of this playlist (ISO times, so they sort)."""
+        return (db.get(self.con, f"spotify_playlist:{playlist_id}") or {}).get("added") or {}
 
     def recently_played(self, after_ms: int | None = None):
         params = {"limit": 50}
@@ -243,10 +249,22 @@ class Spotify:
         return self.request("POST", "/me/playlists", json={"name": name, "public": False, "description": description})
 
     def add_to_playlist(self, playlist_id, ids):
+        """Songs added in one request all get the same "date added", so sorting a playlist by recently
+        added could not tell them apart: up to ONE_BY_ONE songs go in one at a time."""
         ids = list(ids)
+        if 1 < len(ids) <= ONE_BY_ONE:
+            for n, x in enumerate(ids):
+                if n:
+                    time.sleep(ADD_GAP)
+                self.request("POST", f"/playlists/{playlist_id}/items", json={"uris": [f"spotify:track:{x}"]})
+            return
         for i in range(0, len(ids), 100):
             self.request("POST", f"/playlists/{playlist_id}/items",
                          json={"uris": [f"spotify:track:{x}" for x in ids[i:i + 100]]})
+
+
+ONE_BY_ONE = 100   # songs per playlist and run; more than that go in batches of 100
+ADD_GAP = 1.1      # seconds: Spotify keeps "date added" in whole seconds
 
 
 def norm(t: dict) -> dict:

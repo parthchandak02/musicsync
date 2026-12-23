@@ -264,6 +264,14 @@ def _snapshot(con, service, pid, items: list[str]):
                 (service, pid, db.now(), json.dumps(items)))
 
 
+def _by_added(adds: list, source: dict, service, pid) -> list:
+    """Songs to copy in the order they were added to the playlist they come from."""
+    if len(adds) < 2 or not hasattr(service, "added_at"):
+        return adds
+    when = service.added_at(pid)
+    return sorted(adds, key=lambda a: when.get(source[a[0]]) or "9999")   # no date known: last, order kept
+
+
 def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
     con = run.con
     me = db.get(con, "spotify_user")["id"]
@@ -378,6 +386,7 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
         yt_before = _ever_in(con, "ytm", yid) if yid else set()
 
         add_yt, add_sp = [], []   # (id, label)
+        source = {}               # id to add -> the song it comes from
         unsearched = 0            # songs not looked up yet (paused or over today's allowance)
         yt_m = [(t, *_match(run, "ytm", t, sp, ytm)) for t in yt_items]
         sp_m = [(t, *_match(run, "spotify", t, sp, ytm)) for t in sp_items]
@@ -389,6 +398,7 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
                 unsearched += status in ("later", "pending")
             elif (other not in yt_set and other not in yt_before and t["id"] not in on_yt
                   and other not in {a for a, _ in add_yt}):
+                source[other] = t["id"]
                 add_yt.append((other, f"{name}\t{t['title']} — {', '.join(db.uniq(t['artists']))}"))
         for t, other, status in yt_m:
             if not other:
@@ -396,9 +406,13 @@ def sync_playlists(run: Run, sp: Spotify, ytm: YTM):
                 unsearched += status in ("later", "pending")
             elif (other not in sp_set and other not in sp_before and t["id"] not in on_sp
                   and other not in {a for a, _ in add_sp}):
+                source[other] = t["id"]
                 add_sp.append((other, f"{name}\t{t['title']} — {', '.join(db.uniq(t['artists']))}"))
 
         row["to_yt"], row["to_sp"] = len(add_yt), len(add_sp)
+        if not run.dry:   # oldest first, so "recently added" means the same on both sides
+            add_yt = _by_added(add_yt, source, sp, sid)
+            add_sp = _by_added(add_sp, source, ytm, yid)
         # create the missing side, only when there is something to put in it (or it was switched on)
         if sid is None or yid is None:
             target = "ytm" if yid is None else "spotify"

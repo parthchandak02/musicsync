@@ -33,6 +33,7 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 DAILY = 10_000
 STOP_AT = 9_000          # leave room for retries and the plays job
 LIST, WRITE, SEARCH = 1, 50, 100
+ONE_BY_ONE = 100         # songs per playlist and run that are added one at a time
 LIKED = "LM"             # Liked Music
 
 
@@ -454,6 +455,15 @@ class YTM:
                 out.append(vid)
         return out
 
+    def added_at(self, pid) -> dict[str, str]:
+        """{video: when it was added}. Only the official API tells (1 unit per 50 songs). The playlist's
+        own order does not: many playlists put new songs on top. Empty when it can't be read."""
+        try:
+            return {it["contentDetails"]["videoId"]: it["snippet"]["publishedAt"]
+                    for it in self.api.pages("playlistItems", {"part": "snippet,contentDetails", "playlistId": pid})}
+        except (YTMError, KeyError, httpx.HTTPError):
+            return {}
+
     def present(self, pid) -> set[str]:
         """Every video id in a playlist as read this run, including deleted or private videos
         that have no details (adding one of those again only gets 'already exists')."""
@@ -696,10 +706,12 @@ class YTM:
             raise
 
     def add_many(self, playlist_id, video_ids: list[str]) -> bool:
-        """Add songs in batches of 100 with one free request each. False when the free path is
+        """Add songs through the relay, in the order given. False when the free path is
         not available or failed (nothing partial is assumed: the caller adds one by one)."""
-        for i in range(0, len(video_ids), 100):
-            chunk = video_ids[i:i + 100]
+        # one request gives all its songs the same "date added"; small additions go one at a time
+        size = 1 if len(video_ids) <= ONE_BY_ONE else 100
+        for i in range(0, len(video_ids), size):
+            chunk = video_ids[i:i + size]
             r = self._free(lambda c: c.add_playlist_items(playlist_id, chunk, duplicates=False))
             ok = isinstance(r, dict) and r.get("status") == "STATUS_SUCCEEDED"
             if not ok:
