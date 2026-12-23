@@ -9,6 +9,7 @@ server never holds it. Signed-in requests are marked, and the relay signs them."
 from __future__ import annotations
 
 import base64
+import re
 import time
 
 import httpx
@@ -95,6 +96,9 @@ def start_signin(con) -> dict:
 
 
 # --- requests adapter --------------------------------------------------------------------------
+# Google can end the session at any moment, also halfway through a library read. YouTube then keeps
+# answering 200 as if to a stranger (no playlists, your own ones "not yours"), but says so here.
+_STRANGER = re.compile(rb'"key"\s*:\s*"logged_in"\s*,\s*"value"\s*:\s*"0"')
 RETRY_WAITS = (3, 10, 30)   # seconds between tries of one request
 
 
@@ -148,6 +152,8 @@ class RelayAdapter(BaseAdapter):
         resp.request = request
         if self.signed_in and resp.status_code == 401:
             raise SignedOut("YouTube Music sign-in expired on the home relay")
+        if self.signed_in and _STRANGER.search(resp.content):
+            raise SignedOut("YouTube answered as signed out")
         return resp
 
     def close(self):

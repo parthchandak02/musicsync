@@ -617,3 +617,24 @@ def test_a_like_only_one_route_shows_is_not_an_unlike(env):
         assert read("relay", ["a", "b"]) == set()        # never shown by the relay
         assert read("relay", ["a"]) == {"b"}             # the relay had it, now it is gone: taken back
         assert read("api", ["a"]) == {"b", "video"}
+
+
+def test_an_answer_to_a_stranger_counts_as_signed_out(env, monkeypatch):
+    """Dec 23: the session ended halfway through a read; the last 22 playlists came back "not yours"."""
+    import base64
+    import httpx
+    import requests
+    db, relay, ytm, _ = env
+
+    def answer(flag):
+        body = '{"responseContext": {"serviceTrackingParams": [{"params": [{"key": "logged_in", "value": "%s"}]}]}}' % flag
+        return httpx.Response(200, json={"status": 200, "body": base64.b64encode(body.encode()).decode()})
+    req = requests.Request("POST", "https://music.youtube.com/youtubei/v1/browse", data=b"{}").prepare()
+    for signed, flag, refused in ((True, "0", True), (True, "1", False), (False, "0", False)):
+        a = relay.RelayAdapter(signed)
+        monkeypatch.setattr(a.http, "post", lambda *x, flag=flag, **k: answer(flag))
+        if refused:
+            with pytest.raises(relay.SignedOut):
+                a.send(req)
+        else:
+            assert a.send(req).status_code == 200
