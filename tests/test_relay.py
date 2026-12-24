@@ -291,11 +291,11 @@ def test_free_writes_use_no_quota_and_batch_by_100(env, monkeypatch):
         y, api = yt_with(env, monkeypatch, inner, con)
         assert y.free_writes
         y.like("v1")
-        assert y.add_many("PL1", [f"v{i}" for i in range(250)])
+        assert y.add_many("PL1", [f"v{i}" for i in range(ytm.ONE_BY_ONE + 50)])
         assert y.create_playlist("Road trip") == "PLnew"
     assert api == []
     adds = [c for c in inner.calls if c[0] == "add"]
-    assert [len(c[2]) for c in adds] == [100, 100, 50] and all(c[3] is False for c in adds)
+    assert [len(c[2]) for c in adds] == [100] * 4 + [50] and all(c[3] is False for c in adds)
     assert ("rate", "v1", "LIKE") in inner.calls and ("create", "Road trip", "PRIVATE") in inner.calls
     with db.db() as con:
         assert ytm.quota(con)["used"] == 0
@@ -340,6 +340,60 @@ def test_previews_never_search(env, monkeypatch):
         y.preview = True
         with pytest.raises(ytm.SearchSkipped):
             y.search_songs("Clocks Coldplay")
+
+
+class FlakySearch:
+    def __init__(self, fails):
+        self.fails, self.calls = fails, 0
+
+    def search(self, q, filter=None, limit=10):
+        self.calls += 1
+        if self.calls <= self.fails:
+            raise RuntimeError("Server returned HTTP 500")
+        return [{"videoId": "v1", "title": "Clocks", "artists": [{"name": "Coldplay"}]}]
+
+
+def _searcher(ytm, con, monkeypatch, client):
+    monkeypatch.setattr(ytm.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ytm.YTM, "_signed_out_search", lambda self, *a: [])
+    y = ytm.YTM(con)
+    y._hdr, y._hdr_tried, y._inner = client, True, object()
+    return y
+
+
+def test_one_youtube_error_does_not_end_the_searches(env, monkeypatch):
+    db, relay, ytm, _ = env
+    with db.db() as con:
+        y = _searcher(ytm, con, monkeypatch, FlakySearch(1))
+        assert [t["id"] for t in y.search_songs("Clocks")] == ["v1"]      # tried again
+        y = _searcher(ytm, con, monkeypatch, FlakySearch(3))
+        with pytest.raises(ytm.SearchSkipped):
+            y.search_songs("Clocks")                                      # only this song waits
+        assert [t["id"] for t in y.search_songs("Clocks")] == ["v1"]
+        assert y._inner is not None and not y.notes and y._search_fails == 0
+
+
+def test_searches_that_keep_failing_stop_but_adding_goes_on(env, monkeypatch):
+    db, relay, ytm, _ = env
+    with db.db() as con:
+        y = _searcher(ytm, con, monkeypatch, FlakySearch(999))
+        y.allow_search = False
+        for _i in range(ytm.YTM.SEARCH_FAILS):
+            with pytest.raises(ytm.SearchSkipped):
+                y.search_songs("Clocks")
+        assert y._hdr is None and y._inner is not None and "kept failing" in y.notes[0]
+
+
+def test_relay_trouble_still_stops_searches_at_once(env, monkeypatch):
+    db, relay, ytm, _ = env
+    client = FlakySearch(0)
+    client.search = lambda *a, **kw: (_ for _ in ()).throw(relay.Blocked("429"))
+    with db.db() as con:
+        y = _searcher(ytm, con, monkeypatch, client)
+        y.allow_search = False
+        with pytest.raises(ytm.SearchSkipped):
+            y.search_songs("Clocks")
+        assert y._hdr is None and y._inner is None
 
 
 # --- the sync with free writes -----------------------------------------------------------------
