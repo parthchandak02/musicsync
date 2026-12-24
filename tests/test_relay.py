@@ -676,6 +676,23 @@ def _reader(ytm, con, liked, playlists):
     return y
 
 
+def test_one_odd_answer_does_not_end_the_library_read(env, monkeypatch):
+    """Dec 24: a single KeyError in one read left 56 changes for the next day."""
+    db, relay, ytm, _ = env
+    monkeypatch.setattr(ytm.time, "sleep", lambda s: None)
+    with db.db() as con:
+        y = _reader(ytm, con, 3, ["PL1"])
+        good, calls = y._inner.get_playlist, []
+
+        def flaky(pid, limit=None):
+            calls.append(pid)
+            if len(calls) == 1:
+                raise KeyError("contents")
+            return good(pid)
+        y._inner.get_playlist = flaky
+        assert y._load_via_relay() and calls == ["PL1", "PL1"] and not y.notes
+
+
 def test_half_a_library_from_the_relay_is_refused(env):
     """Dec 22: the sign-in dropped mid-read; 0 playlists and half the likes were taken as real."""
     db, relay, ytm, _ = env

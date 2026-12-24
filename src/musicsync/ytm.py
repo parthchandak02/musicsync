@@ -408,6 +408,17 @@ def _relay_problem(e: Exception) -> bool:
     return isinstance(e, relay.RelayError) or (isinstance(e, KeyError) and "signInEndpoint" in str(e))
 
 
+def _patiently(fn):
+    """Run one relay request; an odd answer from YouTube is tried again after a moment."""
+    for wait in (2, 5, None):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            if wait is None or _relay_problem(e):
+                raise
+            time.sleep(wait)
+
+
 class YTM:
     """Your YouTube Music library through the Data API. Reads are cached for the run, so the
     whole library (likes + playlists) is loaded once and also used for local matching."""
@@ -527,14 +538,14 @@ class YTM:
             return False
         try:
             inner = self._inner
-            liked = inner.get_liked_songs(limit=None).get("tracks") or []
+            liked = _patiently(lambda: inner.get_liked_songs(limit=None)).get("tracks") or []
             lists, items, raw = [], {}, {}
-            for p in inner.get_library_playlists(limit=None):
+            for p in _patiently(lambda: inner.get_library_playlists(limit=None)):
                 pid = p.get("playlistId") or ""
                 if not pid.startswith(("PL", "VLPL")):   # Liked Music, Episodes for later and the like
                     continue
                 pid = pid.removeprefix("VL")
-                pl = inner.get_playlist(pid, limit=None)
+                pl = _patiently(lambda: inner.get_playlist(pid, limit=None))
                 if not pl.get("owned"):
                     continue
                 tracks = pl.get("tracks") or []
@@ -648,14 +659,7 @@ class YTM:
     _relay_searched = False   # a search through the relay has worked in this run
 
     def _relay_search(self, q: str, kind: str, limit: int) -> list[dict]:
-        """One signed-in search; a YouTube error is tried again after a moment."""
-        for wait in (2, 5, None):
-            try:
-                return [n for n in (norm(r) for r in self._hdr.search(q, filter=kind, limit=limit)) if n]
-            except Exception as e:  # noqa: BLE001
-                if wait is None or _relay_problem(e):
-                    raise
-                time.sleep(wait)
+        return [n for n in (norm(r) for r in _patiently(lambda: self._hdr.search(q, filter=kind, limit=limit))) if n]
 
     def _signed_out_search(self, q: str, kind: str, limit: int) -> list[dict]:
         """The same search as a signed-out visitor, through the relay. A signed-in search is
