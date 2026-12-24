@@ -263,6 +263,9 @@ def find(con, from_service: str, src: dict, sp, ytm):
     if pair:
         save(con, from_service, src["id"], {"id": pair}, 1.0, "ok", [], method="pair")
         return pair, "ok"
+    if not (src["title"] or "").strip():   # a song Spotify took down has no title left: nothing to search for
+        save(con, from_service, src["id"], None, 0.0, "none", [])
+        return None, "none"
 
     artist = src["artists"][0] if src["artists"] else ""
     cands = []

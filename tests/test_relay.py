@@ -384,6 +384,44 @@ def test_searches_that_keep_failing_stop_but_adding_goes_on(env, monkeypatch):
         assert y._hdr is None and y._inner is not None and "kept failing" in y.notes[0]
 
 
+def test_free_searches_that_drop_out_are_not_paid_for(env, monkeypatch):
+    """Dec 24: a run fell back to the official search mid-way, spent 8,800 units and crashed on 429."""
+    db, relay, ytm, _ = env
+    with db.db() as con:
+        client = FlakySearch(0)
+        y = _searcher(ytm, con, monkeypatch, client)
+        monkeypatch.setattr(y.api, "call", lambda *a, **kw: pytest.fail("no official search"))
+        y.search_songs("Clocks")
+        client.search = lambda *a, **kw: (_ for _ in ()).throw(relay.RelayError("offline"))
+        for kind in ("songs", "videos"):
+            with pytest.raises(ytm.SearchSkipped):
+                y.search_songs("Yellow", kind=kind)
+
+
+def test_too_many_searches_a_minute_only_skip_the_song(env, monkeypatch):
+    db, relay, ytm, _ = env
+    with db.db() as con:
+        y = _searcher(ytm, con, monkeypatch, None)
+
+        def limited(*a, **kw):
+            raise ytm.YTMError("YouTube API 429 rateLimitExceeded: Search Queries per minute")
+        monkeypatch.setattr(y.api, "call", limited)
+        with pytest.raises(ytm.SearchSkipped):
+            y.search_songs("Clocks")
+
+
+def test_a_song_without_a_title_is_never_searched(env):
+    db, relay, ytm, _ = env
+    from musicsync import matching
+
+    class NoSearch:
+        def __getattr__(self, name):
+            pytest.fail(f"used {name}")
+    with db.db() as con:
+        gone = {"id": "s1", "title": "", "artists": [], "duration_ms": 0}
+        assert matching.find(con, "spotify", gone, NoSearch(), NoSearch()) == (None, "none")
+
+
 def test_relay_trouble_still_stops_searches_at_once(env, monkeypatch):
     db, relay, ytm, _ = env
     client = FlakySearch(0)

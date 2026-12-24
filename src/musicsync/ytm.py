@@ -615,7 +615,7 @@ class YTM:
         if self._hdr is not None:
             try:
                 found = self._relay_search(q, kind, limit)
-                self._search_fails = 0
+                self._search_fails, self._relay_searched = 0, True
                 return _merge(self._signed_out_search(q, kind, limit), found)
             except Exception as e:  # noqa: BLE001
                 if _relay_problem(e):   # no relay or no sign-in: the official search takes over
@@ -627,17 +627,25 @@ class YTM:
                         raise SearchSkipped(f"YouTube did not answer this search ({type(e).__name__})") from e
                     self.notes.append(f"YouTube Music searches kept failing ({type(e).__name__}); using the official API.")
                     self._hdr = None
+        if self._relay_searched:    # the free search dropped out mid-run: the rest wait for the next run,
+            raise SearchSkipped("the home relay stopped")   # not 100 units each for poorer results
         if kind != "songs":
             return []
         if not self.allow_search:
             raise SearchSkipped("no YouTube searches in this pass")
-        j = self.api.call("GET", "search", SEARCH, {"part": "id", "q": q, "type": "video", "videoCategoryId": "10",
-                                                    "maxResults": limit})
+        try:
+            j = self.api.call("GET", "search", SEARCH, {"part": "id", "q": q, "type": "video", "videoCategoryId": "10",
+                                                        "maxResults": limit})
+        except YTMError as e:
+            if "rateLimitExceeded" in str(e):   # too many a minute: this song waits, the run goes on
+                raise SearchSkipped("YouTube's searches per minute are used up") from e
+            raise
         ids = [i["id"]["videoId"] for i in j.get("items", []) if i.get("id", {}).get("videoId")]
         return self._details(ids)
 
     SEARCH_FAILS = 5   # searches in a row that fail before the run gives up on them
     _search_fails = 0
+    _relay_searched = False   # a search through the relay has worked in this run
 
     def _relay_search(self, q: str, kind: str, limit: int) -> list[dict]:
         """One signed-in search; a YouTube error is tried again after a moment."""
