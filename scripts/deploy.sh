@@ -25,7 +25,7 @@ rsync -rlt --delete --exclude /data --exclude .venv --exclude ux-out --exclude .
 find /srv/musicsync -path /srv/musicsync/data -prune -o -user "$(id -un)" ! -type l -exec chgrp apps {} + -exec chmod g+rX,g-w,o-rwx {} +
 sudo systemctl restart musicsync-web
 for _ in $(seq 1 20); do curl -sf -o /dev/null http://127.0.0.1:8821/api/health && break; sleep 0.5; done
-for u in / /setup /stats /playlists /review; do
+for u in / /stats /library /library/check /settings; do
   code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8821$u"); echo "live $u $code"; [ "$code" = 200 ] || exit 1
 done
 echo "deployed $(git rev-parse --short HEAD 2>/dev/null || echo uncommitted)"

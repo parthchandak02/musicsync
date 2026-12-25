@@ -68,7 +68,7 @@ def test_waiting_names_the_mac_route_and_hides_allowance(app, monkeypatch):
     assert "120 YouTube Music changes to make" in page
     assert "Through your Mac at the next run" in page and "no daily limit" in page
     assert "allowance today" not in page
-    assert "How sync works" in page and "Your Mac" in page and "signed in" in page
+    assert "Your Mac needs signing in" not in page
 
 
 def test_waiting_running_says_going_now(app, monkeypatch):
@@ -88,14 +88,14 @@ def test_waiting_backup_route_when_mac_signed_out(app, monkeypatch):
     page = text(c.get("/").text)
     assert "wait for YouTube’s daily allowance" in page
     assert "Backup route: YouTube allowance today" in page
-    assert "sign-in needed" in page
+    assert "Your Mac needs signing in" in page
 
 
 def test_setup_explains_how_it_works(app, monkeypatch):
     c, m = app
     connect_both(m.db)
     relay_on(m, monkeypatch)
-    page = text(c.get("/setup").text)
+    page = text(c.get("/settings").text)
     assert 'How sync works' in page and "through your Mac" in page and "Backup route" in page
 
 
@@ -128,5 +128,5 @@ def test_setup_names_the_mac_route_when_it_is_healthy(app, monkeypatch):
     c, m = app
     connect_both(m.db)
     relay_on(m, monkeypatch)
-    page = text(c.get("/setup").text)
+    page = text(c.get("/settings").text)
     assert "Changes go through your Mac" in page and "about 500" not in page

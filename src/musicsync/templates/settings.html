@@ -30,7 +30,7 @@
 <section><h2>Extras</h2><p class="muted">All optional</p>
 <div class="folds" id="youtube">
 {% if st.relay %}{% set r = st.relay %}
-<details class="fold"{% if not mac %} open{% endif %}><summary><span class="mark">{{ icon('mac') }}</span><span class="grow"><b>Fast YouTube Music</b><small>Through your Mac, no daily limit</small></span><span class="tag {{ 'ok' if mac else 'warn' if r.online else 'bad' }}">{{ 'signed in' if mac else 'sign-in needed' if r.online else 'offline' }}</span>{{ icon('chev') }}</summary>
+<details class="fold" id="relay"{% if not mac %} open{% endif %}><summary><span class="mark">{{ icon('mac') }}</span><span class="grow"><b>Fast YouTube Music</b><small>Through your Mac, no daily limit</small></span><span class="tag {{ 'ok' if mac else 'warn' if r.online else 'bad' }}">{{ 'signed in' if mac else 'sign-in needed' if r.online else 'offline' }}</span>{{ icon('chev') }}</summary>
 <div class="in">{% include "_relay.html" %}</div></details>
 {% else %}
 <details class="fold"{% if st.headers and st.headers_check and not st.headers_check.ok %} open{% endif %}><summary><span class="mark">{{ icon('note') }}</span><span class="grow"><b>YouTube Music plays</b><small>Counts what you play there in Stats</small></span>{% if st.headers and st.headers_check and st.headers_check.ok %}<span class="tag ok">On</span>{% elif st.headers %}<span class="tag bad">Needs attention</span>{% endif %}{{ icon('chev') }}</summary>

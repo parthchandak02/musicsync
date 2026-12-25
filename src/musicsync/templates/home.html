@@ -30,6 +30,7 @@
 
 {% set review = to_check() %}
 {% if review %}<a class="prompt" href="/library/check"><span class="mark warn">{{ icon('flag') }}</span><span class="grow"><b>{{ review|n('song') }} to check</b><small>Pick the right match, or skip</small></span>{{ icon('chev') }}</a>{% endif %}
+{% if st.relay and not mac and state != 'connect' %}<a class="prompt" href="/settings#relay"><span class="mark warn">{{ icon('mac') }}</span><span class="grow"><b>{{ 'Your Mac needs signing in' if st.relay.online else 'Your Mac is offline' }}</b><small>Songs take the slower route until then</small></span>{{ icon('chev') }}</a>{% endif %}
 
 {% if wait %}<section><div class="head"><h2>Waiting</h2></div>
 <ul class="rows">{% for w in wait %}

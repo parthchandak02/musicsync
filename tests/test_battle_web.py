@@ -97,7 +97,11 @@ def tile(html: str, label: str) -> str:
 def test_home_not_connected(app):
     c, m = app
     html = c.get("/").text
-    assert "Connect your apps" in html and "Not connected" in html and "Start setup" in html
+    assert "One library, both apps" in html and "Start with Spotify" in html   # nothing there yet: straight to setup
+    with m.db.db() as con:
+        m.db.put(con, "spotify_user", {"id": "me", "name": "Alex"})
+    html = c.get("/").text
+    assert "Finish connecting" in html and "Not connected" in html and "Continue setup" in html
 
 
 def test_home_ytm_needs_attention(app):
@@ -107,14 +111,14 @@ def test_home_ytm_needs_attention(app):
         m.db.put(con, "ytm_auth", {"kind": "oauth", "token": {}})
         m.db.put(con, "ytm_check", {"ok": False, "error": "403", "at": 0})
     html = c.get("/").text
-    assert "Connect your apps" in html and "Needs attention" in html and "Alex" in html
+    assert "Finish connecting" in html and "Needs attention" in html and "Alex" in html
 
 
 def test_home_connected_first_time_offers_preview(app):
     c, m = app
     connect_both(m.db)
     html = c.get("/").text
-    assert "Preview sync" in html and "Sync now" in html and "Connect your apps" not in html
+    assert "Preview sync" in html and "Sync now" in html and "Finish connecting" not in html
 
 
 def test_home_lists_runs_with_states(app):
@@ -144,8 +148,8 @@ def test_home_shows_zero_not_dash_after_a_sync(app):
             con.execute("INSERT INTO likes (service, track_id, first_seen) VALUES ('spotify',?,?)", (f"s{i}", time.time()))
     add_run(m.db, summary={"spotify_likes": 3, "ytm_likes": 0, "notes": []})
     html = c.get("/").text
-    pair = text(re.search(r'<div class="pair">(.*?)<div class="hero-foot">', html, re.S).group(1))
-    assert "3" in pair and "–" not in pair, pair
+    pair = text(re.search(r'<ul class="states">(.*?)</ul>', html, re.S).group(1))
+    assert "3 Spotify likes 0 YouTube likes" in pair, pair
 
 
 def test_home_stale_running_row_does_not_hide_sync_buttons(app):
@@ -407,10 +411,10 @@ def test_plays_run_is_not_shown_as_a_sync(app):
 # =============================================================================================
 # Playlists
 # =============================================================================================
-def seg_counts(html):
-    """(all, on, off) from the filter tabs, whatever their wording."""
-    get = lambda f: int(re.search(r'href="\?f=' + f + r'"[^>]*>[^<]*?(\d+)</a>', html).group(1))
-    return get("all"), get("on"), get("skipped")
+def seg_counts(html: str):
+    """(syncing, not syncing) as the two headings on Library say."""
+    return tuple(int(m.group(1)) if (m := re.search(rf'id="{k}"><div class="head"><h2>[^<]*</h2><span class="muted">(\d+)<', html)) else 0
+                 for k in ("on", "off"))
 
 
 def put_plan(m, rows, dry=True):
@@ -433,14 +437,13 @@ def test_playlists_plan_counts_and_filters(app):
     connect_both(m.db)
     put_plan(m, [dict(r) for r in PLAN])
     html = c.get("/playlists").text
-    assert seg_counts(html) == (4, 2, 2)
+    assert seg_counts(html) == (2, 2)
     assert "Plan from the preview" in html and "+3 → YouTube" in html and "+2 → Spotify" in html
-    on = c.get("/playlists?f=on").text
-    assert "Road trip" in on and "Gym" in on and "Books" not in on and "Old" not in on
-    off = c.get("/playlists?f=skipped").text
+    on, off = html.split('id="off"')
+    assert "Road trip" in on and "Gym" in on and "Books" not in on
     assert "Books" in off and "Old" in off and "Road trip" not in off
-    bad = c.get("/playlists?f=<script>").text
-    assert seg_counts(bad) == (4, 2, 2) and "Books" in bad and "<script>" not in bad
+    r = c.get("/playlists?f=skipped", follow_redirects=False)   # the old address
+    assert r.status_code == 302 and r.headers["location"] == "/library#off"
 
 
 def test_playlists_fallback_from_tables(app):
@@ -460,7 +463,7 @@ def test_playlists_fallback_from_tables(app):
     t = text(html)
     assert "Road trip" in t and "42" in t and "40" in t
     assert "Sangeet" in t and "Chill" in t and "Podcasts" in t and "Not mine" not in t
-    assert seg_counts(html) == (4, 3, 1)
+    assert seg_counts(html) == (3, 1)
 
 
 def test_playlists_toggle_linked_unlinked_and_youtube_only(app):
@@ -471,8 +474,8 @@ def test_playlists_toggle_linked_unlinked_and_youtube_only(app):
         con.execute("INSERT INTO playlist_links VALUES ('p1','y1','Road trip',1,?)", (now,))
     put_plan(m, [dict(r) for r in PLAN] + [
         {"key": "sp:p1", "name": "Road trip linked", "sp_id": "p1", "yt_id": "y1", "sp_count": 1, "yt_count": 1, "status": "paired", "to_yt": 0, "to_sp": 0, "pending_yt": 0}])
-    r = c.post("/playlists/toggle", data={"key": "sp:p1", "on": "0", "f": "on"}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/playlists?f=on"
+    r = c.post("/playlists/toggle", data={"key": "sp:p1", "on": "0"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/library"
     c.post("/playlists/toggle", data={"key": "sp:a", "on": "0"})
     c.post("/playlists/toggle", data={"key": "yt:b", "on": "1"})
     with m.db.db() as con:
@@ -694,7 +697,7 @@ def test_stats_plays_and_weird_names(app, monkeypatch):
         con.execute("INSERT INTO plays VALUES ('spotify','t1',?,'exact',NULL)", (now - 120,))
     html = c.get("/stats").text
     assert "<script>x</script>" not in html and "🎸 Band" in html
-    assert tile(html, "Plays logged") == "2"
+    assert "2 plays logged since" in html
 
 
 # =============================================================================================
@@ -706,7 +709,7 @@ def test_setup_connected_masks_ids_and_hides_secrets(app):
     with m.db.db() as con:
         m.db.put(con, "ytm_headers", {"cookie": "SAPISID=COOKIESECRET"})
         m.db.put(con, "ytm_headers_check", {"ok": True, "error": None, "at": 0})
-    html = c.get("/setup").text
+    html = c.get("/settings").text
     assert "2 of 2 connected" in html and "Alex" in html
     assert "fakecl…1a0b" in html
     for secret in ("SPSECRET", "GSECRET-abc-999", "AT-SECRET", "RT-SECRET", "YT-AT-SECRET", "COOKIESECRET",
@@ -726,7 +729,7 @@ def test_setup_ytm_needs_attention_and_check(app, monkeypatch):
     c, m = app
     with m.db.db() as con:
         m.db.put(con, "ytm_auth", {"kind": "oauth", "token": {}})
-    html = c.get("/setup").text
+    html = c.get("/settings").text
     assert "Needs attention" in html and "not tested yet" in html
     calls = []
     monkeypatch.setattr(m.web.ytm, "check", lambda con: calls.append(1) or {"ok": True})
@@ -745,8 +748,8 @@ def test_setup_replace_spotify_keys(app):
     assert r.status_code == 303 and r.headers["location"] == "/auth/spotify"
     r = c.get("/auth/spotify", follow_redirects=False)
     assert r.headers["location"].startswith("https://accounts.spotify.com/") and "NEWCLIENTID0123456789" in r.headers["location"]
-    html = c.get("/setup").text
-    assert "NEWSECRET" not in html and "NEWCLIENTID0123456789" not in html and "NEWCLI…6789" in html
+    html = c.get("/setup").text + c.get("/settings").text
+    assert "NEWSECRET" not in html and "NEWCLIENTID0123456789" not in html and "Sign in to Spotify" in html
 
 
 def test_setup_blank_spotify_keys_do_not_wipe_saved_ones(app):
@@ -782,13 +785,14 @@ def test_setup_ytm_app_error_is_shown_escaped(app, monkeypatch):
     def fail(con):
         raise RuntimeError("<b>invalid_client</b>")
     monkeypatch.setattr(m.web.ytm, "start_device_login", fail)
-    r = c.post("/setup/ytm-app", data={"client_id": "cid-0123456789abcdef", "client_secret": "GSECRET2"})
-    assert r.status_code == 200 and "&lt;b&gt;invalid_client" in r.text and "GSECRET2" not in r.text
+    r = c.post("/setup/ytm-app", data={"client_id": "1.apps.googleusercontent.com", "client_secret": "GSECRET2"})
+    assert r.status_code == 422 and "&lt;b&gt;invalid_client" in r.text and 'value="1.apps.googleusercontent.com"' in r.text and "GSECRET2" not in r.text
 
 
 def test_setup_ytm_pending_code_and_finish(app, monkeypatch):
     c, m = app
     with m.db.db() as con:
+        m.db.put(con, "spotify_user", {"id": "me", "name": "Alex"})
         m.db.put(con, "ytm_app", {"client_id": "cid-0123456789abcdef", "client_secret": "z"})
         m.db.put(con, "ytm_pending", {"user_code": "KQX-RVW-PLM", "verification_url": "https://www.google.com/device", "device_code": "DEVSECRET"})
     html = c.get("/setup").text
@@ -806,7 +810,7 @@ def test_setup_ytm_pending_code_and_finish(app, monkeypatch):
     monkeypatch.setattr(m.web.ytm, "check", lambda con: checked.append(1) or m.db.put(con, "ytm_check", {"ok": True, "error": None, "at": 0}))
     c.post("/setup/ytm-finish")
     assert checked == [1]
-    assert "official YouTube API" in c.get("/setup").text
+    assert "Both connected" in c.get("/setup").text and "official YouTube API" in c.get("/settings").text
 
 
 def test_setup_headers_refused_keeps_previous(app, monkeypatch):
@@ -964,7 +968,7 @@ def test_login_flow_and_cookie_flags(make):
     cookie = r.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=lax" in cookie and "max-age=" in cookie
     assert c.get("/review").status_code == 200
-    assert 'action="/logout"' in c.get("/").text
+    assert 'action="/logout"' in c.get("/settings").text
 
 
 def test_cookie_is_secure_behind_https(make):
@@ -1069,7 +1073,7 @@ def test_security_headers(make):
 
 def test_proxy_mode_trusts_requests_and_hides_sign_out(make):
     c, m = make(auth="proxy")
-    for path in ("/", "/stats", "/playlists", "/review", "/setup"):
+    for path in ("/setup/welcome", "/stats", "/library", "/library/check", "/settings"):
         r = c.get(path, follow_redirects=False)
         assert r.status_code == 200, path
         assert 'action="/logout"' not in r.text

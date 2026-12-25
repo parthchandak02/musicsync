@@ -4,10 +4,15 @@
   "errorText": "Internal Server Error",
   "routes": [
     "/",
-    "/setup",
     "/stats",
-    "/playlists",
-    "/review",
+    "/library",
+    "/library/check",
+    "/settings",
+    "/setup/welcome",
+    "/setup/spotify-app",
+    "/setup/google-client",
+    "/setup/first-sync",
+    "/setup/done",
     "/runs/1",
     "/runs/2",
     "/login"

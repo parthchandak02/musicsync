@@ -1,5 +1,6 @@
 """Cover art on pages and the signed-in screenshot compare pages."""
 import json
+import re
 import time
 
 from test_battle_web import PW, add_run, connect_both, make, app, sign_in  # noqa: F401  (fixtures)
@@ -29,7 +30,7 @@ def test_stats_and_home_show_art_with_fallback(app):
     assert 'src="https://i.scdn.co/y.jpg"' in home and 'loading="lazy"' in home
     stats = c.get("/stats").text
     assert 'src="https://i.scdn.co/y.jpg"' in stats
-    assert '<span class="art sm" aria-hidden="true"><span>Z</span></span>' in stats   # no picture: the letter
+    assert re.search(r'<span class="art[^"]*" aria-hidden="true"><span>Z</span></span>', stats)   # no picture: the letter
 
 
 def test_playlist_covers_come_from_the_newest_snapshot(app):
@@ -41,6 +42,6 @@ def test_playlist_covers_come_from_the_newest_snapshot(app):
         con.execute("INSERT INTO playlists VALUES ('spotify','p1','Road trip',1,2,?)", (time.time(),))
         con.execute("INSERT INTO playlist_snapshots (service, playlist_id, taken, items) VALUES ('spotify','p1',1,?)", (json.dumps(["t1"]),))
         con.execute("INSERT INTO playlist_snapshots (service, playlist_id, taken, items) VALUES ('spotify','p1',2,?)", (json.dumps(["nope", "t2"]),))
-    assert m.web.playlist_covers() == {"sp:p1": "https://i.scdn.co/2.jpg"}
+    assert m.web.playlist_covers() == {"sp:p1": ["https://i.scdn.co/2.jpg"]}
     html = c.get("/playlists").text
     assert "https://i.scdn.co/2.jpg" in html and "https://i.scdn.co/1.jpg" not in html

@@ -239,7 +239,7 @@ def test_code_is_single_use_and_needs_the_verifier(env):
 def test_disconnect_all_and_password_change_end_tokens(env, monkeypatch):
     c, oauth, db = env
     _, tok = full_flow(c)
-    page = c.get("/setup").text
+    page = c.get("/settings").text
     assert "Claude" in page and "claude.ai" in page and "Disconnect all" in page
     r = c.post("/setup/claude-disconnect", data={}, headers={"origin": BASE}, follow_redirects=False)
     assert r.status_code == 303
@@ -346,6 +346,5 @@ def test_unused_registrations_expire(env, monkeypatch):
 def test_setup_lists_each_approval_with_where_from(env):
     c, *_ = env
     full_flow(c)
-    page = c.get("/setup", headers={"cf-connecting-ip": "203.0.113.7"}).text
+    page = c.get("/settings", headers={"cf-connecting-ip": "203.0.113.7"}).text
     assert "Connected apps" in page and "claude.ai" in page and "Disconnect all" in page
-    assert page.index("Connected apps") < page.index("Spotify")

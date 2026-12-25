@@ -201,9 +201,10 @@ def test_bad_sync_at_is_rejected_at_startup(monkeypatch):
 
 def test_empty_env_values_fall_back_to_defaults(monkeypatch):
     """`MUSICSYNC_TZ=` / `MUSICSYNC_SYNC_AT=` / `MUSICSYNC_BASE_URL=` (left empty in .env) should mean 'default'."""
+    monkeypatch.setenv("TZ", "Asia/Kolkata")
     try:
         cfg = reload_config(monkeypatch, MUSICSYNC_TZ="", MUSICSYNC_SYNC_AT="", MUSICSYNC_BASE_URL="")
-        assert cfg.TZ_NAME == "UTC"
+        assert cfg.TZ_NAME == "Asia/Kolkata"   # this computer's own zone
         assert cfg.SYNC_AT == "04:00"
         assert cfg.BASE_URL == "http://127.0.0.1:8821"
     finally:

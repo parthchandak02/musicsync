@@ -177,12 +177,12 @@ def test_ytm_connected_only_after_a_working_call(tmp_path, monkeypatch):
     with db.db() as con:
         db.put(con, "ytm_auth", {"kind": "oauth", "token": {}})
         db.put(con, "ytm_check", {"ok": False, "error": "YouTube API 403 forbidden", "at": 0})
-    html = c.get("/setup").text
+    html = c.get("/settings").text
     assert "Needs attention" in html and "403" in html and "0 of 2 connected" in html
 
     monkeypatch.setattr(web.ytm, "check", lambda con: (db.put(con, "ytm_check", r := {"ok": True, "error": None, "at": 0}), r)[1])
     c.post("/setup/ytm-check")
-    html = c.get("/setup").text
+    html = c.get("/settings").text
     assert "official YouTube API" in html and "YouTube units used" in html
 
     # optional headers: refused ones are not kept and never touch the sync sign-in
@@ -251,7 +251,7 @@ def test_playlist_switches(tmp_path, monkeypatch):
             {"key": "sp:a", "name": "Road trip", "sp_id": "a", "yt_id": None, "sp_count": 3, "yt_count": None, "status": "create_yt", "to_yt": 3, "to_sp": 0, "pending_yt": 0},
             {"key": "yt:b", "name": "Books", "sp_id": None, "yt_id": "b", "sp_count": None, "yt_count": 1, "status": "skipped", "to_yt": 0, "to_sp": 0, "pending_yt": 0}]})
     html = c.get("/playlists").text
-    assert "Road trip" in html and "Books" in html and "On 1" in html and "Off 1" in html
+    assert "Road trip" in html and "Books" in html and html.count('<span class="muted">1</span>') == 2
     c.post("/playlists/toggle", data={"key": "yt:b", "on": "1"})
     c.post("/playlists/toggle", data={"key": "sp:a", "on": "0"})
     with db.db() as con:
