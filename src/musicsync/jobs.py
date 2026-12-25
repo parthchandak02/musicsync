@@ -52,7 +52,8 @@ def scheduled_plays() -> str:
     with db.db() as con:
         if not plays_sources(con):
             return "not connected yet; skipping"
-    return f"run {sync.poll_plays()} done"
+    rid = sync.poll_plays()
+    return "another look is running" if rid is None else f"run {rid} done"
 
 
 def scheduled_catchup() -> str:

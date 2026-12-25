@@ -141,3 +141,38 @@ def test_same_label_wins_a_tie(monkeypatch):
     monkeypatch.setattr(m, "save", lambda con, fs, sid, best, conf, status, cands, method="search": saved.update(best=best["id"] if best else None))
     monkeypatch.setattr(m.db, "upsert_track", lambda *a: None)
     assert m.find(None, "spotify", src, None, Y()) == ("radio", "ok")
+
+
+def _find(monkeypatch, src, cands):
+    class Y:
+        def local_candidates(self, s): return []
+        def search_songs(self, q, limit=10, kind="songs"): return cands if kind == "songs" else []
+    saved = {}
+    monkeypatch.setattr(m, "cached", lambda *a: None)
+    monkeypatch.setattr(m, "known_pair", lambda *a: None)
+    monkeypatch.setattr(m, "save", lambda con, fs, sid, best, conf, status, cands, method="search": saved.update(best=best and best["id"], status=status))
+    monkeypatch.setattr(m.db, "upsert_track", lambda *a: None)
+    return m.find(None, "spotify", src, None, Y()), saved
+
+
+def test_a_fan_upload_is_never_added_without_asking(monkeypatch):
+    """Dec 24: "Drake - One Dance" uploaded by West Indies Finest was liked on YouTube Music: there is no
+    official One Dance there, so the upload scored as the same recording."""
+    src = {"id": "s1", "title": "One Dance", "artists": ["Drake", "Wizkid", "Kyla"], "duration_ms": 173000}
+    fan = {"id": "fan", "title": "Drake - One Dance", "artists": ["Drake", "West Indies Finest"], "duration_ms": 174000,
+           "extra": {"video_type": "MUSIC_VIDEO_TYPE_UGC"}}
+    got, saved = _find(monkeypatch, src, [fan])
+    assert got == (None, "review") and saved == {"best": "fan", "status": "review"}
+
+
+def test_an_official_song_that_passes_beats_a_closer_upload(monkeypatch):
+    src = {"id": "s1", "title": "Way Back When", "artists": ["SOLOMON"], "duration_ms": 200000}
+    fan = {"id": "fan", "title": "Way Back When", "artists": ["SOLOMON"], "duration_ms": 200000, "extra": {"video_type": "MUSIC_VIDEO_TYPE_UGC"}}
+    omv = {"id": "omv", "title": "Way Back When (Official Video)", "artists": ["SOLOMON"], "duration_ms": 204000, "extra": {"video_type": "MUSIC_VIDEO_TYPE_OMV"}}
+    assert m.score(src, fan) >= m.score(src, omv) >= m.AUTO
+    got, _ = _find(monkeypatch, src, [fan, omv])
+    assert got == ("omv", "ok")
+
+
+def test_the_official_apis_label_upload_counts_as_official():
+    assert m._official({"extra": {"video_type": "song"}}) == 2 and m._official({"extra": {"video_type": "video"}}) == 0

@@ -60,10 +60,14 @@ def m(tmp_path, monkeypatch):
     monkeypatch.setenv("MUSICSYNC_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MUSICSYNC_SCHEDULER", "0")
     monkeypatch.delenv("MUSICSYNC_RELAY_URL", raising=False)
-    from musicsync import config, db, jobs, matching, mcp_server, oauth, relay, spotify, sync, web, ytm
-    for mod in (db, config, matching, spotify, ytm, relay, sync, jobs, oauth, mcp_server, web):
+    from musicsync import config, db, fresh, jobs, matching, mcp_server, oauth, relay, spotify, sync, web, ytm
+    for mod in (db, config, matching, spotify, ytm, relay, sync, jobs, fresh, oauth, mcp_server, web):
         importlib.reload(mod)
     monkeypatch.setattr(mcp_server, "Spotify", Sp)
+    # no live looks unless a test fakes one
+    monkeypatch.setattr(fresh, "liked", lambda con, service: None)
+    monkeypatch.setattr(fresh, "playlists", lambda con, service: None)
+    monkeypatch.setattr(sync, "poll_plays", lambda: None)
     monkeypatch.setattr(mcp_server, "_yt", lambda con, search=True: Yt(con))
     Sp.calls, Sp.searches, Yt.calls, Yt.fail_unlike = [], 0, [], False
     with db.db() as con:
@@ -211,3 +215,83 @@ def test_status_tools_on_a_fresh_install(m):
 def test_run_sync_refused_before_the_first_real_sync(m):
     r = m.run_sync()
     assert not r["ok"] and "first real sync" in r["error"]
+
+
+# --- fresh answers (Dec 25) ----------------------------------------------------------------------
+def _page(items, total=None):
+    from musicsync import fresh
+    p = fresh._Page(items)
+    p.total = total
+    return p
+
+
+def test_liked_merges_the_live_page_and_says_when(m, monkeypatch):
+    from musicsync import db, fresh
+    now = time.time()
+    with db.db() as con:   # s1 liked yesterday, s0 a week ago (both known from the last sync)
+        db.upsert_track(con, "spotify", T("s0", "Old", "Someone"))
+        con.execute("UPDATE likes SET liked_at=? WHERE track_id='s1'", (now - 86400,))
+        con.execute("INSERT INTO likes (service, track_id, first_seen, liked_at) VALUES ('spotify','s0',?,?)", (now, now - 7 * 86400))
+    # live: s2 liked an hour ago (new), s1 unliked since the sync, s0 still there
+    live = _page([(T("s2", "Clocks", "Coldplay"), now - 3600), (T("s0", "Old", "Someone"), now - 7 * 86400)], total=2)
+    monkeypatch.setattr(fresh, "liked", lambda con, service: (now, live) if service == "spotify" else None)
+    r = m.spotify_liked()
+    assert [x["id"] for x in r["songs"]] == ["s2", "s0"] and r["total"] == 2
+    assert r["songs"][0]["new_since_sync"] and "new_since_sync" not in r["songs"][1]
+    assert r["as_of"].startswith("checked live")
+    h = m.like_history(days=3, service="spotify")
+    assert h["liked"][0]["id"] == "s2" and h["liked"][0]["new_since_sync"]
+    assert [x["id"] for x in h["unliked"]] == ["s1"]
+    lib = m.library_summary()
+    assert lib["liked_songs"]["spotify"] == 2 and lib["liked_as_of"]["spotify"].startswith("checked live")
+    y = m.ytm_liked()   # no live look for YouTube Music: the last sync's copy, and why
+    assert [x["id"] for x in y["songs"]] == ["v1"] and "Mac" in y["as_of"]
+
+
+def test_playlists_live_with_the_sync_copy_as_fallback(m, monkeypatch):
+    from musicsync import fresh
+    r = m.spotify_list_playlists()
+    assert [p["name"] for p in r["playlists"]] == ["Road Trip"] and r["as_of"].startswith("the last sync")
+    monkeypatch.setattr(fresh, "playlists", lambda con, service: (time.time(), [
+        {"id": "spP", "name": "Road Trip", "songs": 3, "owned": True},
+        {"id": "spN", "name": "Brand New", "songs": 1, "owned": True},
+        {"id": "spF", "name": "Someone's", "songs": 9, "owned": False}]))
+    r = m.spotify_list_playlists()
+    assert [(p["name"], p.get("new_since_sync", False)) for p in r["playlists"]] == [
+        ("Brand New", True), ("Road Trip", False), ("Someone's", True)]
+    assert r["playlists"][1]["songs"] == 3 and r["as_of"].startswith("checked live")
+
+
+def test_top_counts_both_services_as_one_song(m):
+    from musicsync import db
+    day = time.time() - 3600
+    with db.db() as con:
+        for i in range(3):
+            con.execute("INSERT INTO plays (service, track_id, played_at, precision) VALUES ('spotify','s1',?,'exact')", (day - i,))
+        for i in range(2):   # YouTube Music: once a day
+            con.execute("INSERT INTO plays (service, track_id, played_at, precision) VALUES ('ytm','v1',?,'day')", (day - 86400 * i,))
+        db.upsert_track(con, "ytm", T("v7", "Only Here", "Band"))
+        con.execute("INSERT INTO plays (service, track_id, played_at, precision) VALUES ('ytm','v7',?,'day')", (day,))
+    r = m.top(kind="tracks", range="week", service="both")
+    assert [(x["id"], x["plays"], x["by_service"]) for x in r["items"]] == [
+        ("s1", 5, {"spotify": 3, "ytm": 2}), ("v7", 1, {"ytm": 1})]
+    a = m.top(kind="artists", range="week", service="both")
+    assert a["items"][0] == {"name": "Coldplay", "plays": 5, "by_service": {"spotify": 3, "ytm": 2}}
+    assert "as_of" in r and "once a day" in r["source"]
+    yt_only = m.top(kind="tracks", range="week", service="ytm")
+    assert yt_only["items"][0]["id"] == "s1" and yt_only["items"][0]["by_service"] == {"ytm": 2}
+
+
+def test_plays_are_looked_up_at_most_every_5_minutes(m, monkeypatch):
+    from musicsync import db, sync
+    looks = []
+    def poll():
+        looks.append(1)
+        with db.db() as con:
+            con.execute("INSERT INTO sync_runs (kind, dry_run, started, status) VALUES ('plays',0,?,'ok')", (time.time(),))
+    monkeypatch.setattr(sync, "poll_plays", poll)
+    m.recent_plays(); m.recent_plays(); m.top(range="week", service="both")
+    assert looks == [1]
+    with db.db() as con:
+        con.execute("UPDATE sync_runs SET started=started-600 WHERE kind='plays'")
+    assert m.recent_plays()["as_of"].startswith("checked live") and looks == [1, 1]
