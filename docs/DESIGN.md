@@ -1,93 +1,90 @@
 # Design
 
 Who: one person per install (the owner of the Spotify and Google accounts), on a phone and on a
-laptop. The first visit is Setup; after that, a glance at Home and the odd Review.
+laptop. The first visit is the guided setup; after that, a glance at Home, a read through Stats,
+now and then a song to check.
 
-## Family look
+## The idea
 
-musicsync shares a design language with its maintainer's other self-hosted apps (a stock
-screener, a song mixer, a trip planner, a family tree). Shared, so they feel like one family:
+Music first. The covers in the person's own library are the colour of the site; everything else
+is near-black (or white), bold type and space. Learned from Spotify, Apple Music, YouTube Music,
+Last.fm and stats.fm: dark first, large covers, few lines and boxes, one accent, headlines that say
+something. Nothing copied from them: no logos, no brand type, their colours only as small dots.
 
-- One accent per app, light and dark both designed from tokens, `color-scheme` set.
-- A display serif for the app name and page titles; a plain sans for every control, status and
-  piece of information. Digits even-width.
-- Sticky top bar with the name left and sections right on wide screens; on phones the sections
-  move to a bottom tab bar (icon + one word, 44 px+), the name stays on top.
-- Framed panels (1 px line, 12 px radius) with a header bar; numbers as shared-border tiles.
-- Pill buttons, 44 px: main = filled accent (one per screen), other = neutral outline with an
-  accent icon, small = text + accent icon, removing = red outline that names what it removes.
-- Status = soft tinted tag, never boxed or pressable. Information = small muted text.
-- Lists are slim rows; rows that open something end in ›.
-- Few words: titles 1 or 2 words, help as one muted line or behind a tap. "–" for missing numbers.
-- Every time shows its zone.
+- **Three places and a gear.** Home, Stats, Library; Settings behind the gear. Songs to check live
+  inside Library, with a number on its tab and a prompt on Home only while some wait. Sync history is
+  on Home. Old addresses (`/playlists`, `/review`, `/setup`) lead to the new ones.
+- **One main action per page**, filled. Everything else is an outline or a text button.
+- **Headlines carry the finding** ("49 new songs in the last 6 months"), the line beside them says
+  what was counted.
+- Few words. Titles 1 to 4 words, help behind a tap. "–" for a missing number. Every time shows
+  its zone.
 
-Own to musicsync: accent green (#0d7a5f light, #3ddc97 dark); Spotify green and YouTube red only
-as small service dots; Instrument Serif + Instrument Sans, bundled (no font requests elsewhere).
+## Look (static/app.css)
 
-## Parts (static/app.css, templates/icons.html)
-`.panel` `.ph` `.pb`, `.tiles`, `.rows` (`.links` for rows that open), `.tag` (`.ok` `.bad`
-`.warn`), `.btn` (`.main` `.small` `.danger`), `.toggle` + `.switch`, `.seg` view bar,
-`.steps` (numbered, ✓ when done), `.copy` (value + Copy button). One icon set in icons.html.
+- Tokens at the top of the file, dark and light both chosen by hand. Accent: mint `#3ddc97` on dark,
+  `#0b7a56` on light. Spotify green and YouTube red only as 9 px dots (`.svc`), and on the welcome
+  screen's two discs.
+- One typeface, Instrument Sans, bundled. Titles bold and tight (-0.045em), 38 to 68 px; sections
+  24 to 32 px; text 16 px; nothing under 12 px. Even-width digits only where numbers line up.
+- Space separates, not lines: 48 px between sections on phones, 64 on wide screens. A surface
+  (`--surf`, 14 px radius) means "press me" or "this is a form", never decoration.
+- **Colour from the covers** (`glow` in icons.html): the page's first three covers, blurred by CSS
+  behind the top. No canvas, no colour maths, no picture means no colour. Text on it uses `--on-glow`,
+  which passes 4.5:1 even when every cover is pure white or pure black.
+- Covers are square with 8 px corners, people are round. The first letter sits underneath, so a
+  missing or broken picture shows the letter (`art`). A playlist shows four covers (`mosaic`).
+- The top bar's blur sits on `::before`. On the bar itself it would trap the fixed phone tabs inside it.
 
-Added in the Dec 2026 polish pass:
-- **Quiet panels.** The panel header has no rule under it; rows are split by hairlines inset 20 px
-  from both edges (`li + li::before`), so panels read as one calm block. Light theme panels carry
-  a soft `--lift` shadow; dark has none.
-- **Cover art** `art(src, label, cls)` macro in icons.html: fixed square (44 px; `.sm` 40, `.lg` 52,
-  `.round` for artists), `loading="lazy"`, sizes from classes only (CSP: no inline styles). The
-  label's first letter sits underneath, so a missing or broken picture (app.js drops it) shows the
-  letter on a soft tile. Pictures come from `tracks.extra.image` (Spotify album art, YouTube
-  thumbnails); `cover` filter only lets `https:` and `data:image/` through.
-- `.badge`: art with the service dot on its corner (recently played, review).
-- `.covers`: overlapping covers. Home: a fanned stack of the 3 newest liked covers above each
-  side's count. Playlists: Spotify cover in front, YouTube behind; a side still to make shows a
-  dashed ghost tile. Playlist covers come from the newest snapshot's first song with a picture.
-- `.mark`: round status icon before a run row (✓ done, eye preview, × failed, clock partial or
-  running); on phones the run's tag is visually hidden and the mark carries the status.
-- `.hint`: one muted line with an info icon instead of a tinted note box for plain information.
-- `.empty-state`: icon, short title, one line, and the next action when there is one.
-- `.flow` stepper (How sync works): nodes joined by a line; across on wide screens, down on
-  phones (no squeezed labels). The Mac node shows its state as a tag: signed in / sign-in needed /
-  offline.
-- `.facts`: short icon + text lines in a two-column grid (one column on phones).
-- `.bar`: a `<progress>` per row for values against the week's top (Stats, This week).
-- Live sync line `.live`: pulsing dot, phase + detail, slim bar with a slow sheen; no total yet =
-  indeterminate sweep. All motion sits in `prefers-reduced-motion: no-preference`; with reduce,
-  nothing moves. Page changes cross-fade (view transitions, 120 ms).
-- Page titles 44 px serif on wide screens, 36 px on phones; stat numbers 34 px (Home 60 px).
-- Playlists use two columns of rows from 980 px.
+## Parts
 
-Added for the Stats page (Dec 2026):
-- **Column chart** `columns(chart, first)` in templates/charts.html, numbers from `stats.columns()`:
-  server-drawn SVG with x in % and y in px, so text stays sharp at any width and nothing needs an
-  inline style. One colour (accent), two hairlines, a round axis top. `thick` (7 or so columns)
-  writes the value on each column instead of an axis.
-- `.tip` readout: pointer, tap and arrow keys show the value first, then what it is; it sits beside
-  the column, the others fade. `.nums`: the same values as a table behind "Numbers", on every chart.
-- `bars()`: picture, name, bar against the longest, count. `.years`: a card per year.
-- `.move`: ▲▼ and places against the longer Spotify list, nothing when it is not on
-  it (the list has 20 places: missing from it is not "new").
-- `.more`: lists start short (5 rows), the rest behind "6 to 20".
-- `.tiles.notes`: a number with what it covers under it. `.foot`: one muted line with what is
-  counted and what is left out. Side by side panels stretch to one bottom edge (`.cols.even`).
+`.btn` (`.main` `.small` `.danger`), `.tag` (`.ok` `.bad` `.warn`, never pressable), `.note` (what
+went wrong and what to do; the raw text small under it), `.mark` (round icon before a row), `.rows`
+(`.links` open something and end in ›), `.fold` (a row that opens), `.prompt` (one thing that wants
+attention), `.shelf` (covers: scrolls sideways on phones, six across on wide), `.seg` (view bar),
+`.toggle`, `.copy` (value + Copy), `.empty-state`, `.live` (running sync). One icon set, icons.html.
 
-Screenshots always come from `scripts/seed_demo.py` data
-(made-up gradient covers as data: URLs; `relay` and `running` args add the Mac route and a sync in
-progress), never the live site.
+The CSP allows no inline styles and no inline scripts: bars are `<progress>`, charts are SVG with
+x in % and y in px. Outside requests: cover pictures only.
 
 ## Screens
-- Home: before setup, two rows (Spotify, YouTube Music) and Start setup. After: likes on both
-  sides, one main action (Preview sync before the first real sync, then Sync now), runs list.
-- Setup: one panel per service, numbered steps with copy fields and direct links; a step gets a
-  ✓ from the server once done. Connected services fold their steps away. Saved keys are shown
-  masked with Replace; never echoed back.
 
-- Stats: totals, then taste (likes per month, each year's artists, most liked artists, release
-  years), Spotify's top lists, then logged listening. What is counted, in `stats.py`: a song on both
-  services once; only likes the person made in anything dated; a library moved in on one day is
-  left out and named; hours and weekdays from exact-time plays, hours after 7 days with plays, weekdays after 28 days of logging; this week
-  against last only for services logged through both. Every
-  number says its service and its period. No claim the log is too short for.
+- **Home**: says how things are in two words (In step, Syncing, Catching up, The last sync stopped,
+  Finish connecting), the newest covers beside it, one main action. Then songs to check, what is
+  waiting, new songs, artists on repeat, recent syncs. Nothing connected yet: straight to setup.
+- **Stats**: one story under one time range (4 weeks, 6 months, all time) that stays in view while
+  you read. Top artists, songs, what you liked, year by year, release years, plays, time of day,
+  recently played. Parts the range cannot apply to say their own period. Changing the range swaps the
+  page in place.
+- **Library**: playlists as covers with a switch each; To check as cards, one choice each, no reload.
+- **Settings**: a short row per connection and extra; details open in place.
+- **Setup** (`guide.py`, `setup.html`): one task per screen, three bars for progress. Left: what to
+  do, one main button. Right: the other site's form as it looks there, each value with Copy.
+  Keys are checked the moment they are pasted, errors say what to do in plain words and nothing typed
+  is lost. Google's approval is noticed by itself. It resumes on any device. Extras come after the
+  first sync, in Settings.
+
+What Stats counts, in `stats.py`: a song on both services once; only likes the person made in
+anything dated; a library moved in on one day is left out and named; hours and weekdays from
+exact-time plays, hours after 7 days with plays, weekdays after 28 days of logging; this week
+against last only for services logged through both. Every number says its service and its period.
+No claim the log is too short for.
+
+## Charts (templates/charts.html)
+
+`columns()`: server-drawn, one colour, two hairlines, a round top; with 7 or so columns the value is
+written on each instead of an axis. Pointer, tap and arrow keys read one column (`.tip`), the others
+fade. `.nums`: the same values as a table on every chart. `bars()`: picture, name, bar, count.
+`.move`: places up or down against the longer Spotify list; nothing when it is not on that list (20
+places long: missing from it is not "new").
+
+## Motion
+
+Page changes cross-fade in 160 ms, folds fade in, the running bar sweeps when there is no total.
+All of it sits in `prefers-reduced-motion: no-preference`.
 
 ## Checks
-`ux-check.json` + `scripts/deploy.sh` (390, 1024, 1440 px; dark and light).
+
+`ux-check.json` + `scripts/deploy.sh` (390, 1024, 1440 px; dark and light). Screenshots come from
+`scripts/seed_demo.py` (made-up data, gradient covers as data: URLs), never the live site. Its modes
+cover every state: `setup`, `fresh`, `preview`, `full`, `failed`, `off`, plus `relay` and `running`.

@@ -8,7 +8,7 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --bg: #0a0b0b; --surf: #151717; --raise: #1f2222; --press: #2a2e2d; --ink: #f6f8f7; --mute: #a9b1ae; --line: #242827; --line2: #3b4140;
   --accent: #3ddc97; --on-accent: #04190f; --bad: #ff9384; --bad-soft: #351a17; --warn: #f7bd58; --warn-soft: #33270f; --ok-soft: #10291f;
-  --sp: #1ed760; --yt: #ff3b52; --glow: .55; --glow-lum: .8;
+  --sp: #1ed760; --yt: #ff3b52; --glow: .55; --glow-lum: .65; --on-glow: #c3cac7;
   --r: 14px; --r3: 8px; --pad: 20px; --topbar: 60px;
   --shade: 0 16px 40px -12px rgb(0 0 0 / .65);
   color-scheme: dark;
@@ -17,7 +17,7 @@
   :root {
     --bg: #ffffff; --surf: #f4f6f5; --raise: #e9edeb; --press: #dde3e0; --ink: #0c1110; --mute: #56605c; --line: #e5e9e7; --line2: #c3cbc8;
     --accent: #0b7a56; --on-accent: #ffffff; --bad: #b3261e; --bad-soft: #fdeceb; --warn: #8a4f06; --warn-soft: #fdf2dc; --ok-soft: #e0f4ea;
-    --sp: #18a04a; --yt: #e8002e; --glow: .34; --glow-lum: 1.25;
+    --sp: #18a04a; --yt: #e8002e; --glow: .34; --glow-lum: 1.25; --on-glow: #3f4845;
     --shade: 0 14px 32px -14px rgb(12 17 16 / .4);
     color-scheme: light;
   }
@@ -90,6 +90,8 @@ main > section, main > div, main > ul { min-width: 0; }
 .glow img:nth-child(1) { right: -8%; }
 .glow img:nth-child(2) { left: 24%; opacity: .75; }
 .glow img:nth-child(3) { left: -14%; opacity: .7; }
+
+.hero, .opening { --mute: var(--on-glow); }   /* readable even when the cover behind is all white or all black */
 
 /* ---------- buttons ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 22px; border-radius: 999px; border: 1px solid var(--line2); background: transparent;
