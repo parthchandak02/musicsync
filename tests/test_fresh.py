@@ -90,4 +90,4 @@ def test_ytm_liked_falls_back_to_the_official_api_when_the_mac_is_signed_out(f, 
         db.put(con, "ytm_auth", {"kind": "oauth", "token": {}})
         f.clear()
         at, page = f.liked(con, "ytm")
-    assert page.total == 3825 and page[0][0]["id"] == "v1" and page[0][1] > 0 and "ytm" not in f.why
+    assert page.total == 3825 and page[0][0]["id"] == "v1" and page[0][1] > 0 and "ytm" not in f.why and "signed out" in f.why["mac"]

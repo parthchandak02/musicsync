@@ -295,3 +295,29 @@ def test_plays_are_looked_up_at_most_every_5_minutes(m, monkeypatch):
     with db.db() as con:
         con.execute("UPDATE sync_runs SET started=started-600 WHERE kind='plays'")
     assert m.recent_plays()["as_of"].startswith("checked live") and looks == [1, 1]
+
+
+def test_a_song_first_seen_lately_is_not_called_unliked(m, monkeypatch):
+    """Dec 25: 278 Spotify likes the sync added (no liked date kept, only first seen) showed as unliked."""
+    from musicsync import db, fresh
+    now = time.time()
+    with db.db() as con:   # s1: first seen now, no liked date
+        db.upsert_track(con, "spotify", T("s0", "Old", "Someone"))
+        con.execute("INSERT INTO likes (service, track_id, first_seen, liked_at) VALUES ('spotify','s0',?,?)", (now, now - 86400))
+    live = _page([(T("s0", "Old", "Someone"), now - 86400)] * 50, total=3000)
+    monkeypatch.setattr(fresh, "liked", lambda con, service: (now, live) if service == "spotify" else None)
+    assert m.like_history(days=3, service="spotify")["unliked"] == []
+    assert "s1" in [x["id"] for x in m.spotify_liked(limit=200)["songs"]]
+
+
+def test_ytm_official_page_merges_by_date(m, monkeypatch):
+    from musicsync import db, fresh
+    now = time.time()
+    with db.db() as con:   # v1 liked an hour ago through the Mac's route only
+        con.execute("UPDATE likes SET liked_at=? WHERE service='ytm' AND track_id='v1'", (now - 3600,))
+        db.upsert_track(con, "ytm", T("v2", "Older", "B"))
+        con.execute("INSERT INTO likes (service, track_id, first_seen, liked_at) VALUES ('ytm','v2',?,?)", (now, now - 86400))
+    live = _page([(T("v2", "Older", "B"), now - 86400)], total=1)
+    monkeypatch.setattr(fresh, "liked", lambda con, service: (now, live) if service == "ytm" else None)
+    r = m.ytm_liked()
+    assert [x["id"] for x in r["songs"]] == ["v1", "v2"] and r["total"] == 2
