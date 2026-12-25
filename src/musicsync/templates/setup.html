@@ -144,7 +144,7 @@
 {% elif screen == 'done' %}
 {% set s = preview.summary|fromjson if preview and preview.summary else {} %}
 <div class="task wide"><h1>You’re all set</h1>
-<p class="sub">{{ 'The first sync is running. ' if is_running }}{% if s.get('ytm_days') and s.ytm_days > 1 %}YouTube’s daily limit spreads it over about {{ s.ytm_days }} days. {% endif %}After that it syncs every day at {{ sync_at() }}, as long as this app is running.</p>
+<p class="sub">{{ 'The first sync is running. ' if is_running }}{% if s.get('ytm_days') and s.ytm_days > 1 %}YouTube’s daily limit spreads it over about {{ s.ytm_days }} days. {% endif %}{{ 'After that' if is_running else 'From now on' }} it syncs every day at {{ sync_at() }}, as long as this app is running.</p>
 <div class="actions"><a class="btn main" href="/">{{ icon('home') }}Open Home</a><a class="btn" href="/stats">{{ icon('chart') }}See your stats</a></div>
 <section class="under"><div class="head"><h2>Extras, whenever you like</h2></div><ul class="rows links">
 {% if to_check() %}<li><a href="/library/check"><span class="mark warn">{{ icon('flag') }}</span><span class="grow"><b>{{ to_check()|n('song') }} to check</b><small>Pick the right match</small></span>{{ icon('chev') }}</a></li>{% endif %}

@@ -87,20 +87,23 @@ sudo systemctl enable --now musicsync
 </details>
 
 Moving from your computer to an address later: copy the data folder, then add the new redirect
-address in your Spotify app's Settings.
+address in your Spotify app (Basic Information, Edit).
 
 ## What setup asks for
 
 The app shows each of these with the link and the exact text to paste. For reference:
 
-**Spotify.** An app of your own at developer.spotify.com, with the redirect address setup shows and
-**Web API** ticked. Then its Client ID and secret. To sync someone else's account, add their email
+**Spotify.** An app of your own at developer.spotify.com, with the redirect address setup shows.
+Then its Client ID and secret. Spotify ends a sign-in after 6 months, so twice a year the app asks you
+to sign in again. To sync someone else's account, add their email
 under User Management (up to 5 people).
 
 **YouTube Music.** A free Google Cloud project with **YouTube Data API v3** turned on, a consent
-screen (Audience: External) that is **published** (or the sign-in ends after 7 days), and an OAuth
+screen (Audience: External) that is **published**, and an OAuth
 client of type **TVs and Limited Input devices** (other types are refused). Then its ID and secret,
 and a short code to type on Google's page. Both pairs of keys are checked the moment you paste them.
+Google may refuse to publish until you give a homepage and a privacy page on a domain of yours. Without
+one, stay in Testing and add yourself as a test user: everything works, but the sign-in ends every 7 days.
 
 YouTube Music has no public API, but its library is made of ordinary YouTube objects: liked songs
 are the "Liked Music" playlist, and its playlists are YouTube playlists. The Data API has a free

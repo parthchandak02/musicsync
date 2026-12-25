@@ -27,7 +27,7 @@ document.addEventListener("click", async (e) => {
 });
 
 // Moving on before a page change has faded in is fine, not an error.
-for (const ev of ["pagereveal", "pageswap"]) addEventListener(ev, (e) => { for (const p of ["ready", "finished"]) e.viewTransition?.[p].catch(() => {}); });
+for (const ev of ["pagereveal", "pageswap"]) addEventListener(ev, (e) => { for (const p of ["ready", "finished", "updateCallbackDone"]) e.viewTransition?.[p]?.catch(() => {}); });
 
 // A picture that fails to load is dropped, so the letter underneath shows.
 const dropBroken = (img) => { if (img.closest(".art, .glow")) img.remove(); };

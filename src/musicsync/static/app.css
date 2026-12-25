@@ -119,7 +119,7 @@ details > summary.btn { width: fit-content; }
 .tag.bad { background: var(--bad-soft); color: var(--bad); }
 .tag.warn { background: var(--warn-soft); color: var(--warn); }
 /* which service: a letter, no colour, so it never reads as a status */
-.svc { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; flex: none; background: var(--ink); color: var(--bg); font: 700 12px/1 var(--sans); vertical-align: -4px; }
+.svc { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; flex: none; background: var(--ink); color: var(--bg); font: 700 12px/1 var(--sans); vertical-align: middle; }
 .svc.sp::before { content: "S"; content: "S" / ""; } .svc.yt::before { content: "Y"; content: "Y" / ""; }
 .svc.yt { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--mute); }
 .note { padding: 14px 18px; border-radius: var(--r); background: var(--surf); }
@@ -141,7 +141,7 @@ details > summary.btn { width: fit-content; }
 .states b { color: var(--ink); }
 .empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; padding: 56px 20px; color: var(--mute); }
 .empty-state > .i { width: 40px; height: 40px; color: var(--accent); }
-.empty-state h2 { color: var(--ink); }
+.empty-state h1, .empty-state h2 { color: var(--ink); }
 .empty-state .btn { margin-top: 12px; }
 
 /* ---------- covers ---------- */
@@ -313,7 +313,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
 .since { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; color: var(--mute); }
 .since > span { display: inline-flex; align-items: center; gap: 7px; }
 .chapter > .lead { margin: -12px 0 20px; }
-.years { display: grid; grid-auto-flow: column; grid-auto-columns: 58%; gap: 20px; overflow-x: auto; margin: 0 calc(-1 * var(--pad)); padding: 4px var(--pad) 8px; scroll-padding: var(--pad); scroll-snap-type: x proximity; scrollbar-width: none; }
+.years { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 58%; gap: 20px; overflow-x: auto; margin: 0 calc(-1 * var(--pad)); padding: 4px var(--pad) 8px; scroll-padding: var(--pad); scroll-snap-type: x proximity; scrollbar-width: none; }
 .years > li { scroll-snap-align: start; }
 @media (min-width: 860px) { .years { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 48px 24px; overflow: visible; margin: 0; padding: 0; } }
 .yh { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; margin-bottom: 12px; }
@@ -432,7 +432,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
 .plan b { font-size: clamp(48px, 8vw, 80px); line-height: 1; font-weight: 700; letter-spacing: -.05em; }
 .plan small { display: flex; align-items: center; gap: 8px; font-size: 16px; }
 .under { width: 100%; margin-top: 24px; }
-.step > .back { margin-top: -8px; }
+.step > .back { margin-top: -8px; align-self: start; }
 .twin { position: relative; width: min(100%, 420px); aspect-ratio: 5 / 3; justify-self: center; }
 .twin.small { width: 180px; margin-bottom: 12px; }
 .disc { position: absolute; top: 0; width: 60%; aspect-ratio: 1; border-radius: 50%; }

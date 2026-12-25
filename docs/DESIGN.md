@@ -9,7 +9,7 @@ now and then a song to check.
 Music first. The covers in the person's own library are the colour of the site; everything else
 is near-black (or white), bold type and space. Learned from Spotify, Apple Music, YouTube Music,
 Last.fm and stats.fm: dark first, large covers, few lines and boxes, one accent, headlines that say
-something. Nothing copied from them: no logos, no brand type, their colours only as small dots.
+something. Nothing copied from them: no logos, no brand type, their colours only on the two discs of setup and empty pages.
 
 - **Three places and a gear.** Home, Stats, Library; Settings behind the gear. Songs to check live
   inside Library, with a number on its tab and a prompt on Home only while some wait. Sync history is
@@ -23,8 +23,8 @@ something. Nothing copied from them: no logos, no brand type, their colours only
 ## Look (static/app.css)
 
 - Tokens at the top of the file, dark and light both chosen by hand. Accent: mint `#3ddc97` on dark,
-  `#0b7a56` on light. Spotify green and YouTube red only as 9 px dots (`.svc`), and on the welcome
-  screen's two discs.
+  `#0b7a56` on light. Which service: a small neutral letter, S or Y (`.svc`), so it never
+  reads as a status. Spotify green and YouTube red only on the two discs (`twin`).
 - One typeface, Instrument Sans, bundled. Titles bold and tight (-0.045em), 38 to 68 px; sections
   24 to 32 px; text 16 px; nothing under 12 px. Even-width digits only where numbers line up.
 - Space separates, not lines: 48 px between sections on phones, 64 on wide screens. A surface
@@ -50,16 +50,20 @@ x in % and y in px. Outside requests: cover pictures only.
 ## Screens
 
 - **Home**: says how things are in two words (In step, Syncing, Catching up, The last sync stopped,
-  Finish connecting), the newest covers beside it, one main action. Then songs to check, what is
+  Finish connecting), the newest covers beside it on wide screens, one main action. A
+  failed sync leads with the button that fixes it (`guide.fix`), Try again second. Then songs to check, what is
   waiting, new songs, artists on repeat, recent syncs. Nothing connected yet: straight to setup.
-- **Stats**: one story under one time range (4 weeks, 6 months, all time) that stays in view while
-  you read. Top artists, songs, what you liked, year by year, release years, plays, time of day,
-  recently played. Parts the range cannot apply to say their own period. Changing the range swaps the
-  page in place.
-- **Library**: playlists as covers with a switch each; To check as cards, one choice each, no reload.
+- **Stats**: the time range (4 weeks, 6 months, all time) stays in view over the parts it changes: top
+  artists, songs, what you liked. It leaves with them. Then All time (year by year, release years) and
+  the plays, which say their own period. Changing the range swaps the page in place. How things are
+  counted sits under Numbers.
+- **Run**: the title is the result ("Added 15 likes and 7 playlist songs"), then what to do next, then
+  the changes; totals last, zeros left out.
+- **Library**: playlists as covers with a switch each, those with something to add first; To check as cards, one choice each, no reload.
 - **Settings**: a short row per connection and extra; details open in place.
 - **Setup** (`guide.py`, `setup.html`): one task per screen, three bars for progress. Left: what to
-  do, one main button. Right: the other site's form as it looks there, each value with Copy.
+  do, one main button. Right (between the two on phones): the other site's form, numbered, each value with
+  Copy. A button of the other site is a dashed tag after the word Press, so it can't be taken for ours.
   Keys are checked the moment they are pasted, errors say what to do in plain words and nothing typed
   is lost. Google's approval is noticed by itself. It resumes on any device. Extras come after the
   first sync, in Settings.
@@ -72,9 +76,9 @@ No claim the log is too short for.
 
 ## Charts (templates/charts.html)
 
-`columns()`: server-drawn, one colour, two hairlines, a round top; with 7 or so columns the value is
+`columns()`: server-drawn, two hairlines, a round top; with 7 or so columns the value is
 written on each instead of an axis. Pointer, tap and arrow keys read one column (`.tip`), the others
-fade. `.nums`: the same values as a table on every chart. `bars()`: picture, name, bar, count.
+fade. Plays per day stacks the services (mint, grey) with a legend, the last 7 days brighter. `.nums`: the same values as a table on every chart. `bars()`: picture, name, bar, count.
 `.move`: places up or down against the longer Spotify list; nothing when it is not on that list (20
 places long: missing from it is not "new").
 
