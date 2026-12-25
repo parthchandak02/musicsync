@@ -116,6 +116,57 @@ def test_good_spotify_keys_go_straight_to_the_sign_in(app, monkeypatch):
     assert c.get("/auth/spotify", follow_redirects=False).headers["location"].startswith("https://accounts.spotify.com/")
 
 
+def test_spotify_keys_in_each_others_box_are_put_right(app, monkeypatch):
+    import base64
+    c, m = app
+
+    def post(url, data=None, headers=None, **k):
+        good = base64.b64decode(headers["Authorization"][6:]).decode() == f"{SP['client_id']}:{SP['client_secret']}"
+        return httpx.Response(200 if good else 400, json={} if good else {"error": "invalid_client"}, request=httpx.Request("POST", url))
+    monkeypatch.setattr(httpx, "post", post)
+    swapped = {"client_id": SP["client_secret"], "client_secret": SP["client_id"]}
+    assert c.post("/setup/spotify-app", data=swapped, headers=JSON).json() == {"to": "/auth/spotify"}
+    with m.db.db() as con:
+        assert m.db.get(con, "spotify_app") == SP
+
+
+def test_going_back_after_connecting_says_so(app):
+    c, m = app
+    connect_both(m.db)
+    for s, h in (("spotify-keys", "Spotify is connected"), ("google-code", "YouTube Music is connected")):
+        assert heading(c.get(f"/setup/{s}").text) == h
+
+
+def test_publishing_has_a_way_on_without_a_website(app):
+    c, m = app
+    html = text(c.get("/setup/google-publish").text)
+    assert "greyed out" in html and "Test users" in html and "every 7 days" in html
+
+
+@pytest.mark.parametrize("error, button, to", [
+    ('SpotifyError: token request failed: 400 {"error":"invalid_grant","error_description":"Refresh token expired"}', "Sign in to Spotify", "/auth/spotify"),
+    ("YTMError: Google sign-in expired or was revoked (invalid_grant); sign in again", "Sign in to YouTube Music", "/settings#google"),
+    ("YTMError: YouTube API 403 accessNotConfigured: it is disabled", "Turn on YouTube", "/setup/google-api")])
+def test_a_failed_sync_leads_to_what_fixes_it(app, error, button, to):
+    c, m = app
+    connect_both(m.db)
+    rid = add_run(m.db, status="error", error=error)
+    for page in ("/", f"/runs/{rid}"):
+        html = c.get(page).text
+        assert re.search(rf'<a class="btn main" href="{re.escape(to)}">.*?{button}</a>', html, re.S) and "Try again" in html, page
+        assert html.count('class="btn main"') == 1
+
+
+def test_spotify_sign_in_about_to_end_is_said_on_home(app):
+    c, m = app
+    connect_both(m.db)
+    add_run(m.db, summary={"spotify_likes": 1, "ytm_likes": 1})
+    for days, told in ((10, False), (170, True)):
+        with m.db.db() as con:
+            m.db.put(con, "spotify_signed_in", time.time() - days * 86400)
+        assert ("Sign in to Spotify again soon" in c.get("/").text) is told
+
+
 def test_spotify_out_of_reach_does_not_block_setup(app):
     c, m = app
     assert c.post("/setup/spotify-app", data=SP, headers=JSON).json() == {"to": "/auth/spotify"}
@@ -147,7 +198,7 @@ def test_wrong_client_type_and_wrong_secret(app, monkeypatch):
     answer(monkeypatch, lambda u, d: (401, {"error": "invalid_client", "error_description": "Invalid client type."}))
     assert "TVs and Limited Input devices" in c.post("/setup/ytm-app", data=GOOGLE, headers=JSON).json()["error"]
     answer(monkeypatch, google((401, {"error": "invalid_client", "error_description": "The provided client secret is invalid."})))
-    assert "doesn’t belong" in c.post("/setup/ytm-app", data=GOOGLE, headers=JSON).json()["error"]
+    assert "create a new client" in c.post("/setup/ytm-app", data=GOOGLE, headers=JSON).json()["error"]
     with m.db.db() as con:
         assert m.db.get(con, "ytm_app") is None and m.db.get(con, "ytm_pending") is None
 

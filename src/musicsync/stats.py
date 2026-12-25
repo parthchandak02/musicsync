@@ -286,6 +286,8 @@ def columns(name: str, unit: str, bars: list[dict], thick: bool = False) -> dict
         b.update(x=round(i * slot, 3), mid=round((i + .5) * slot, 3), h=round(100 * b["n"] / top, 2),
                  cap=round(PLOT_TOP + PLOT_H * (1 - b["n"] / top) - 7, 1),
                  text=f"{b['n']:,} {unit if b['n'] != 1 else unit.removesuffix('s')}")
+        if "ytm" in b:   # two services in one column: Spotify below, YouTube Music on top
+            b["h_sp"] = round(100 * (b["n"] - b["ytm"]) / top, 2)
     total = sum(b["n"] for b in bars)
     return {"name": name, "unit": unit, "bars": bars, "top": top, "slot": round(slot, 3), "thick": thick,
             "bar": round(slot * .72, 3), "gap": round(slot * .14, 3),
@@ -305,7 +307,7 @@ def _day_bars(days, today):
     out = []
     for i, d in enumerate(days):
         back = n - 1 - i
-        out.append({"label": d["date"].strftime("%a %-d %b"), "n": d["n"], "off": not d["logged"],
+        out.append({"label": d["date"].strftime("%a %-d %b"), "n": d["n"], "ytm": d["ytm"], "old": back >= 7, "off": not d["logged"],
                     "tick": "Today" if back == 0 else day_label(d["date"]) if back % 7 == 0 else "",
                     "note": "Not logged yet" if not d["logged"] else
                     f"{d['spotify']} Spotify, {d['ytm']} YouTube Music" if d["ytm"] else ""})

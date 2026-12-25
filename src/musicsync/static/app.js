@@ -13,9 +13,9 @@ async function copyText(text) {
 }
 document.addEventListener("click", async (e) => {
   const too = e.target.closest("[data-copy-too]");
-  if (too) copyText(too.dataset.copyToo);
+  if (too) copyText(too.dataset.copyToo).then((ok) => { document.querySelector("[data-copied]").textContent = ok ? "Code copied" : ""; });
   // back from the other site, the next thing to do is Next: it takes over as the main button
-  const open = e.target.closest("[data-open]"), next = open && open.closest(".task")?.querySelector("[data-next]");
+  const open = e.target.closest("[data-open]"), next = open && open.closest(".step")?.querySelector("[data-next]");
   if (next) setTimeout(() => { open.classList.remove("main"); next.classList.add("main"); }, 400);
   const b = e.target.closest("[data-copy]");
   if (!b) return;
@@ -55,6 +55,10 @@ if (live) {
 // Setup: keys are checked in place, so nothing pasted is lost when one is wrong.
 document.querySelectorAll("form[data-keys]").forEach((form) => {
   const box = form.querySelector("[data-error]"), button = form.querySelector("button");
+  form.addEventListener("input", () => {   // both boxes filled: checking them is the next thing to do
+    if (![...form.querySelectorAll("input")].every((i) => i.value.trim())) return;
+    form.closest(".step")?.querySelector("[data-open]")?.classList.remove("main"); button.classList.add("main");
+  });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     button.setAttribute("aria-busy", "true"); box.hidden = true;
@@ -103,7 +107,7 @@ document.addEventListener("submit", async (e) => {
       card.remove();
       if (!next) return location.reload();
       const left = document.querySelectorAll(".rv").length, lead = document.querySelector("[data-lead]");
-      lead.textContent = `${left} ${left === 1 ? "song" : "songs"} left here. Pick the same recording, or skip.`;
+      lead.textContent = `${left} ${left === 1 ? "song" : "songs"} left here. Pick the same recording.`;
       document.querySelectorAll(".count, .seg .n").forEach((n) => { if (/^\d+$/.test(n.lastChild.textContent.trim())) n.lastChild.textContent = Math.max(0, +n.lastChild.textContent - 1); });
       next.querySelector("button").focus({ preventScroll: true });
     }, 180);

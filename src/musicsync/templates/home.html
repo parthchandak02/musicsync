@@ -4,34 +4,36 @@
 {% if msg %}<p class="note bad" role="alert">{{ msg }}</p>{% endif %}
 <section class="hero">
 <div class="say">
-<h1>{{ {'running': 'Previewing' if prog and prog.dry else 'Syncing', 'connect': 'Finish connecting', 'first': 'Ready for your first sync', 'failed': 'The last sync stopped', 'waiting': 'Catching up', 'ok': 'In step'}[state] }}</h1>
+{% set why = (failed.error or '').strip().split('\n')[0] if state == 'failed' else '' %}{% set fix = why|fix if why else none %}
+<h1>{% if state == 'failed' %}<span class="mark bad">{{ icon('x') }}</span>{% endif %}{{ {'running': 'Previewing' if prog and prog.dry else 'Syncing', 'connect': 'Finish connecting', 'first': 'Ready for your first sync', 'failed': 'The last sync stopped', 'waiting': 'Catching up', 'ok': 'In step'}[state] }}</h1>
 {% if state == 'connect' %}
 <ul class="states">
 <li><span class="svc sp"></span><b>Spotify</b><span>{{ st.spotify.name if st.spotify else 'Not connected' }}</span></li>
 <li><span class="svc yt"></span><b>YouTube Music</b><span>{{ 'Connected' if st.ytm_ok else 'Needs attention' if st.ytm else 'Not connected' }}</span></li></ul>
 <div class="actions"><a class="btn main" href="/setup">{{ icon('arrow') }}Continue setup</a></div>
 {% else %}
-<p class="sub">{% if state == 'failed' %}{% set why = (failed.error or '').strip().split('\n')[0] %}{{ why|plain or (why.split(': ', 1)[1] if ': ' in why else why) ~ '.' }} <a href="/runs/{{ failed.id }}">See details</a>
+<p class="sub">{% if state == 'failed' %}{{ why|plain or (why.split(': ', 1)[1] if ': ' in why else why) ~ '.' }} <a href="/runs/{{ failed.id }}">See details</a>
 {% elif state == 'first' %}Preview lists every change first. Nothing is ever removed or unliked.
 {% elif state == 'running' %}You can leave this page.
 {% else %}Synced {{ last|ago }}. Next at {{ sync_at() }}.{% endif %}</p>
+{% if is_running %}{% include "_progress.html" %}{% endif %}
 {% if likes or not first %}<ul class="states">
 <li><span class="svc sp"></span><b>{{ '{:,}'.format(likes.get('spotify', 0)) if likes or not first else '–' }}</b><span>Spotify likes</span></li>
 <li><span class="svc yt"></span><b>{{ '{:,}'.format(likes.get('ytm', 0)) if likes or not first else '–' }}</b><span>YouTube likes</span></li>
-<li><b>{{ links }}</b><span>{{ 'playlist' if links == 1 else 'playlists' }} paired</span></li></ul>{% endif %}
-{% if is_running %}{% include "_progress.html" %}
-{% else %}<form method="post" action="/sync" class="actions">
+<li><b>{{ links }}</b><span>{{ 'playlist' if links == 1 else 'playlists' }} syncing</span></li></ul>{% endif %}
+{% if not is_running %}<form method="post" action="/sync" class="actions">{% if fix %}<a class="btn main" href="{{ fix.to }}"{% if fix.to.startswith('http') %} target="_blank" rel="noopener"{% endif %}>{{ icon('ext' if fix.to.startswith('http') else 'arrow') }}{{ fix.text }}</a>{% endif %}
 {% if state == 'first' %}<button class="btn main" name="dry" value="1">{{ icon('eye') }}Preview sync</button><button class="btn" name="dry" value="0">{{ icon('sync') }}Sync now</button>
-{% else %}<button class="btn main" name="dry" value="0">{{ icon('sync') }}{{ 'Try again' if state == 'failed' else 'Sync now' }}</button><button class="btn" name="dry" value="1">{{ icon('eye') }}Preview</button>{% endif %}</form>{% endif %}
+{% else %}<button class="btn{{ '' if fix else ' main' }}" name="dry" value="0">{{ icon('sync') }}{{ 'Try again' if state == 'failed' else 'Sync now' }}</button>{% if not fix %}<button class="btn" name="dry" value="1">{{ icon('eye') }}Preview</button>{% endif %}{% endif %}</form>{% endif %}
 {% endif %}
 </div>
 {% if covers %}<div class="fan" aria-hidden="true">{% for c in covers[:3] %}{{ art(c, '', 'fill') }}{% endfor %}</div>{% endif %}
 </section>
 
 {% set review = to_check() %}
-{% if review %}<a class="prompt" href="/library/check"><span class="mark warn">{{ icon('flag') }}</span><span class="grow"><b>{{ review|n('song') }} to check</b><small>Pick the right match, or skip</small></span>{{ icon('chev') }}</a>{% endif %}
+{% if review %}<a class="prompt" href="/library/check"><span class="mark warn">{{ icon('flag') }}</span><span class="grow"><b>{{ review|n('song') }} to check</b><small>Pick the right match</small></span>{{ icon('chev') }}</a>{% endif %}
 {% if st.relay and not mac and state != 'connect' %}<a class="prompt" href="/settings#relay"><span class="mark warn">{{ icon('mac') }}</span><span class="grow"><b>{{ 'Your Mac needs signing in' if st.relay.online else 'Your Mac is offline' }}</b><small>Songs take the slower route until then</small></span>{{ icon('chev') }}</a>{% endif %}
 
+{% if soon and state != 'connect' %}<a class="prompt" href="/auth/spotify"><span class="mark warn">{{ icon('clock') }}</span><span class="grow"><b>Sign in to Spotify again soon</b><small>This sign-in ends {{ soon|when }}. Spotify asks every 6 months.</small></span>{{ icon('chev') }}</a>{% endif %}
 {% if wait %}<section><div class="head"><h2>Waiting</h2></div>
 <ul class="rows">{% for w in wait %}
 <li><span class="mark">{% if w.kind %}<span class="svc {{ w.kind }}"></span>{% else %}{{ icon('clock') }}{% endif %}</span><span class="grow"><b>{{ w.text }}</b><small>{{ w.sub }}</small></span></li>
@@ -50,6 +52,6 @@
 <small>{% if r.status=='error' %}Stopped with an error{% elif r.status=='running' %}Running{% else %}{{ ((s.get('liked_on_ytm') or 0) + (s.get('liked_on_spotify') or 0))|n('like') }} · {{ ((s.get('added_to_ytm_playlists') or 0) + (s.get('added_to_spotify_playlists') or 0))|n('playlist song') }}{% if s.get('ytm_pending') and not r.dry_run %} · {{ '{:,}'.format(s.ytm_pending) }} waiting{% elif r.dry_run and s.get('ytm_minutes') %} · about {{ s.ytm_minutes|n('minute') }}{% elif r.dry_run and s.get('ytm_days') %} · about {{ s.ytm_days|n('day') }}{% endif %}{% endif %}</small></span>
 <span class="tag {{ kind }}">{{ 'Failed' if r.status=='error' else 'Running' if r.status=='running' else 'Preview' if r.dry_run else 'Partial' if partial else 'Done' }}</span>{{ icon('chev') }}</a></li>{% endmacro %}
 <ul class="rows links">{% for r in runs[:3] %}{{ line(r) }}{% endfor %}</ul>
-{% if runs|length > 3 %}<details class="more"><summary class="btn small">{{ icon('plus') }}Earlier</summary><ul class="rows links">{% for r in runs[3:] %}{{ line(r) }}{% endfor %}</ul></details>{% endif %}
+{% if runs|length > 3 %}<details class="more"><summary class="btn small">{{ icon('plus') }}Show {{ runs|length - 3 }} more</summary><ul class="rows links">{% for r in runs[3:] %}{{ line(r) }}{% endfor %}</ul></details>{% endif %}
 </section>{% endif %}
 {% endblock %}

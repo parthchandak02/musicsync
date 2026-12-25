@@ -228,7 +228,7 @@ def client(st):
 
 def test_page_with_nothing_yet(client):
     r = client.get("/stats")
-    assert r.status_code == 200 and "Nothing logged yet" in r.text and "Shows once Spotify is connected" in r.text
+    assert r.status_code == 200 and "Your stats start here" in r.text and "data-swap" not in r.text
 
 
 def test_page_has_no_inline_style_or_script(st, client):

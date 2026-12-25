@@ -75,10 +75,12 @@ def ago(ts):
 
 env.filters["ago"] = ago
 env.filters["plain"] = guide.plain
+env.filters["fix"] = guide.fix
+env.filters["clock"] = lambda ms: f"{ms // 60000}:{ms // 1000 % 60:02d}"
 env.filters["duration"] = stats.length
 env.filters["n"] = lambda n, word: (f"{n:,}" if isinstance(n, int) else f"{n}") + f" {word}" + ("" if n == 1 else "s")
 env.filters["fromjson"] = lambda s: json.loads(s) if s else {}
-env.globals.update(RELAY=relay.configured(), BASE_URL=config.BASE_URL, AUTH=config.AUTH, sync_at=config.sync_time_label)
+env.globals.update(RELAY=relay.configured(), BASE_URL=config.BASE_URL, LOCAL=config.BASE_URL.startswith("http://127.0.0.1"), AUTH=config.AUTH, sync_at=config.sync_time_label)
 
 
 def page(name, **ctx):
@@ -214,6 +216,14 @@ def _mask(v: str | None) -> str | None:
     return v[:6] + "…" + v[-4:] if len(v) > 14 else v[:3] + "…"
 
 
+SPOTIFY_LASTS = 180 * 86400   # a Spotify sign-in ends 6 months after it was given; using it does not extend it
+CAN = {"user-library-read": "See your liked songs", "user-library-modify": "Like songs", "playlist-read-private": "See your private playlists",
+       "playlist-read-collaborative": "See shared playlists", "playlist-modify-private": "Change your private playlists",
+       "playlist-modify-public": "Change your public playlists", "user-read-private": "See your account name and plan", "user-top-read": "See your top artists and songs",
+       "user-read-recently-played": "See what you played", "user-read-playback-state": "See what is playing",
+       "user-modify-playback-state": "Play, pause and skip", "user-read-currently-playing": "See what is playing"}
+
+
 def status(con):
     sp_app = db.get(con, "spotify_app") or {}
     yt_app = db.get(con, "ytm_app") or {}
@@ -222,6 +232,7 @@ def status(con):
         "spotify_app": bool(sp_app.get("client_id")),
         "spotify_id_masked": _mask(sp_app.get("client_id")),
         "spotify": db.get(con, "spotify_user"),
+        "spotify_until": db.get(con, "spotify_signed_in") + SPOTIFY_LASTS if db.get(con, "spotify_signed_in") else None,
         "ytm_app": bool(yt_app.get("client_id")),
         "ytm_id_masked": _mask(yt_app.get("client_id")),
         "ytm": yt_auth and yt_auth["kind"],
@@ -284,7 +295,7 @@ def home(msg: str = ""):
             return RedirectResponse("/setup", status_code=303)   # nothing here yet: straight to setup
         likes = {r["service"]: r["n"] for r in con.execute(
             "SELECT service, COUNT(*) n FROM likes WHERE removed_at IS NULL GROUP BY service")}
-        links = con.execute("SELECT COUNT(*) FROM playlist_links WHERE enabled=1").fetchone()[0]
+        links = sum(r["on"] for r in _playlist_rows(con)[0])   # the same count as Library's
         last = con.execute("SELECT MAX(finished) FROM sync_runs WHERE kind='sync' AND dry_run=0 AND status='ok'").fetchone()[0]
         wait, prog, mac = waiting(con), progress(con), relay_ok(con)
         top = (db.get(con, "top_medium_term") or {}).get("artists", [])[:6]   # what Stats last read; never asked from here
@@ -294,7 +305,7 @@ def home(msg: str = ""):
     state = ("running" if prog else "connect" if not connected else "first" if not last and not (real and real["status"] == "error")
              else "failed" if real and real["status"] == "error" else "waiting" if wait else "ok")
     return page("home.html", st=st, runs=runs, likes=likes, links=links, wait=wait, is_running=bool(prog), prog=prog, mac=mac,
-                first=not last, last=last, state=state, failed=real, connected=connected, top=top, newest=newest, msg=msg, nav="home")
+                soon=st["spotify_until"] if st["spotify_until"] and st["spotify_until"] - time.time() < 14 * 86400 else None, first=not last, last=last, state=state, failed=real, connected=connected, top=top, newest=newest, msg=msg, nav="home")
 
 
 def newest_likes(con, n: int) -> list[dict]:
@@ -389,6 +400,7 @@ def run_page(run_id: int):
         plan = db.get(con, "playlist_plan") or {}
         latest = con.execute("SELECT MAX(id) FROM sync_runs WHERE kind='sync'").fetchone()[0]
         wait = waiting(con) if run_id == latest else []
+        in_setup, connected = not guide.synced(con), all(jobs.connected(con))
     likes: dict[str, list] = {"spotify": [], "ytm": []}
     lists: dict[tuple, dict] = {}
     for a in actions:
@@ -416,7 +428,7 @@ def run_page(run_id: int):
         lists[(name, "ytm")] = {"name": name, "to": "ytm", "created": False, "paired": False, "songs": [], "pending": n}
     groups = sorted(lists.values(), key=lambda g: (-len(g["songs"]) - g.get("pending", 0), g["name"].lower()))
     prog = _prog()
-    return page("run.html", run=dict(run), likes=likes, lists=groups, wait=wait, prog=prog,
+    return page("run.html", newest=run_id == latest and connected and not prog, in_setup=in_setup, run=dict(run), likes=likes, lists=groups, wait=wait, prog=prog,
                 is_running=bool(prog) and prog["run_id"] == run_id, nav="home")
 
 
@@ -429,6 +441,8 @@ def old_review():
 def check_page():
     with db.db() as con:
         rows, total = review_rows(con)
+    for r in rows:
+        r["cands"].sort(key=lambda c: -matching.score(r["src"], c))   # closest first
     return page("check.html", rows=rows, total=total, nav="library")
 
 
@@ -555,6 +569,7 @@ def library_page():
     with db.db() as con:
         rows, plan = _playlist_rows(con)
         st = status(con)
+    rows.sort(key=lambda r: not (r.get("to_sp") or r.get("to_yt") or r.get("pending_yt") or r["status"] in ("create_sp", "create_yt")))
     return page("library.html", on=[r for r in rows if r["on"]], off=[r for r in rows if not r["on"]], plan=plan, st=st,
                 connected=bool(st["spotify"]) and st["ytm_ok"], prog=_prog(), nav="library")
 
@@ -628,7 +643,7 @@ def settings_page(msg: str = ""):
         apps = oauth.connected_apps(con) if config.MCP else []
         sp_playback = spotify.has_scopes(con, spotify.PLAYBACK_SCOPES)
     err = (st["ytm_check"] or {}).get("error")
-    return page("settings.html", st=st, scopes=spotify.SCOPES.split(), msg=msg, mac=mac, nav="settings", mcp=config.MCP,
+    return page("settings.html", st=st, can=list(dict.fromkeys(CAN.get(s, s) for s in spotify.SCOPES.split())), msg=msg, mac=mac, nav="settings", mcp=config.MCP,
                 mcp_url=config.MCP_URL, apps=apps, sp_playback=sp_playback, yt_plain=guide.plain(err))
 
 
@@ -650,8 +665,9 @@ def setup_page(screen: str, msg: str = "", detail: str = "", typed: str = "", co
     pend = st["ytm_pending"] or {}
     left = pend.get("started", 0) + pend.get("expires_in", 1800) - time.time() if pend.get("started") else 1
     err = (st["ytm_check"] or {}).get("error") if st["ytm"] else ""
+    off = screen == "google-api" and guide.api_off(err)   # one switch is missing: the steps behind stay done
     return HTMLResponse(env.get_template("setup.html").render(
-        screen=screen, st=st, msg=msg, detail=detail, typed=typed, bars=guide.progress(screen), back=guide.back(screen, st),
+        screen=screen, st=st, msg=msg, detail=detail, typed=typed, bars=guide.progress("google-code" if off else screen), back=guide.back(screen, st),
         redirect=config.SPOTIFY_REDIRECT, base=config.BASE_URL, local=config.BASE_URL.startswith("http://"), pend=pend,
         code_over=left <= 0 or pend.get("error") in ("expired_token", "access_denied", "invalid_grant"),
         yt_error=err, yt_plain=guide.plain(err), preview=dict(run) if run else None, prog=prog, is_running=bool(prog),
@@ -705,6 +721,8 @@ def set_spotify_app(request: Request, client_id: str = Form(""), client_secret: 
     if bad:
         return _refused(request, "spotify-keys", bad, typed=cid)
     err = spotify.keys_error(cid, secret)
+    if err and not spotify.keys_error(secret, cid):   # pasted into each other's box
+        cid, secret, err = secret, cid, None
     if err:
         return _refused(request, "spotify-keys", guide.plain(err) or "Spotify refused these keys.", err, cid)
     with db.db() as con:
@@ -746,6 +764,7 @@ def spotify_callback(state: str = "", code: str = "", error: str = ""):
             raise HTTPException(400, "This sign-in expired. Start again from Settings.")
         try:
             spotify.exchange_code(con, code, config.SPOTIFY_REDIRECT)
+            db.put(con, "spotify_signed_in", time.time())
         except Exception as e:  # noqa: BLE001
             if not db.get(con, "spotify_user"):
                 db.delete(con, "spotify_token")   # a sign-in whose account could not be read is not a connection
@@ -939,10 +958,17 @@ def playlist_covers(n: int = 4) -> dict[str, list[str]]:
 env.filters["cover"] = cover
 
 
+_checked: tuple = ((), 0)
+
+
 def to_check() -> int:
-    """Songs waiting for a choice (the number on Library)."""
+    """Songs waiting for a choice, a song liked twice counted once: the same number on every page."""
+    global _checked
     with db.db() as con:
-        return _review_count(con)
+        key = tuple(con.execute("SELECT COUNT(*), MAX(updated), SUM(rowid) FROM track_matches WHERE status='review'").fetchone())
+        if key != _checked[0]:
+            _checked = (key, review_rows(con)[1] if key[0] else 0)
+    return _checked[1]
 
 
 @app.exception_handler(HTTPException)

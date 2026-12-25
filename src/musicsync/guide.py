@@ -78,11 +78,13 @@ PLAIN = [
     (r"invalid client type", "This client is the wrong type. Create a new one and choose “TVs and Limited Input devices”."),
     (r"has not been used in project|it is disabled|accessNotConfigured|SERVICE_DISABLED",
      "YouTube Data API v3 is still off in your Google project. Turn it on, wait a minute, then test again."),
-    (r"client secret is invalid|invalid client secret|unauthorized.*secret|secret.*(wrong|mismatch)", "The secret doesn’t belong to this Client ID. Copy both again."),
+    (r"client secret is invalid", "That secret doesn’t match. Google won’t show it again, so create a new client and paste both values from its window."),
+    (r"invalid client secret|unauthorized.*secret|secret.*(wrong|mismatch)", "The secret doesn’t belong to this Client ID. Copy both again."),
     (r"oauth client was not found|invalid_client|invalid client", "Those keys weren’t recognised. Copy the Client ID and the secret again, from the same app."),
     (r"not registered in the developer dashboard|user not registered|user may not be registered",
      "This Spotify account isn’t on your app’s list. Sign in with the account that made the app, or add this one under User Management."),
     (r"premium", "Spotify needs Premium on the account that made the app."),
+    (r"invalid_grant|refresh token (revoked|expired)|token has been (expired|revoked)", "The sign-in ran out. Sign in again and syncing goes on."),
     (r"access_denied", "Access wasn’t allowed. Try again and choose Agree."),
     (r"redirect", "The Redirect URI in your Spotify app doesn’t match. Copy it again from the step before."),
     (r"app restarted during", "Music sync was restarted in the middle of it. Start it again."),
@@ -96,6 +98,21 @@ def plain(error: str | None) -> str:
         if re.search(pattern, error or "", re.I):
             return words
     return ""
+
+
+def fix(error: str | None) -> dict | None:
+    """The button that solves a failed sync, when trying again alone would not."""
+    e = error or ""
+    yt = "ytm" in e.lower().split(":")[0] or "youtube" in e.lower()
+    if api_off(e):
+        return {"text": "Turn on YouTube", "to": "/setup/google-api"}
+    if re.search(r"premium", e, re.I):
+        return {"text": "Check your Spotify plan", "to": "https://www.spotify.com/account/overview/"}
+    if re.search(r"invalid_grant|refresh token (revoked|expired)|token has been (expired|revoked)|not connected|sign.?in", e, re.I):
+        return {"text": "Sign in to YouTube Music", "to": "/settings#google"} if yt else {"text": "Sign in to Spotify", "to": "/auth/spotify"}
+    if re.search(r"invalid_client|invalid client|client secret", e, re.I):
+        return {"text": "Check your keys", "to": "/setup/google-client" if yt else "/setup/spotify-keys"}
+    return None
 
 
 def looks_wrong(service: str, client_id: str, secret: str) -> str:

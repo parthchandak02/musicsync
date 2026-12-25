@@ -240,7 +240,7 @@ def test_home_survives_odd_summaries(app):
 # =============================================================================================
 # Run pages
 # =============================================================================================
-NO_CHANGES = "No changes needed"
+NO_CHANGES = "Everything is in step"
 
 
 def test_run_page_normal_sync(app):
@@ -262,7 +262,7 @@ def test_run_page_preview(app):
                                         "notes": ["YouTube Music: 1 changes ready, 0 songs still to look up."]},
                   actions=[("like", "ytm", "likes", "v1", "Yellow — Coldplay")])
     html = c.get(f"/runs/{rid}").text
-    assert "<h1>Preview</h1>" in html and "Nothing was changed" in html and "1 changes ready" in html
+    assert "<h1>Would add 1 like</h1>" in html and "Nothing was changed" in html and "1 changes ready" in html
 
 
 def test_run_page_error_run_does_not_claim_no_changes(app):
@@ -438,7 +438,7 @@ def test_playlists_plan_counts_and_filters(app):
     put_plan(m, [dict(r) for r in PLAN])
     html = c.get("/playlists").text
     assert seg_counts(html) == (2, 2)
-    assert "Plan from the preview" in html and "+3 → YouTube" in html and "+2 → Spotify" in html
+    assert "Plan from the preview" in html and "3 to add on YouTube" in html and "2 to add on Spotify" in html
     on, off = html.split('id="off"')
     assert "Road trip" in on and "Gym" in on and "Books" not in on
     assert "Books" in off and "Old" in off and "Road trip" not in off
@@ -649,7 +649,7 @@ def test_stats_without_spotify_does_not_call_it(app, monkeypatch):
         raise AssertionError("Spotify must not be called")
     monkeypatch.setattr(m.web.spotify, "Spotify", boom)
     html = c.get("/stats").text
-    assert "Shows once Spotify is connected" in html and "Spotify did not answer" not in html
+    assert "Your stats start here" in html and "Continue setup" in html and "Spotify did not answer" not in html
 
 
 def test_stats_with_spotify_and_cache(app, monkeypatch):

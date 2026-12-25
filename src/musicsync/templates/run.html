@@ -1,26 +1,27 @@
 {% extends "base.html" %}{% block title %}Sync · Music sync{% endblock %}{% block main %}{% set s = run.summary|fromjson %}
 {% set left_over = (s.get('ytm_to_search') or 0) + (s.get('spotify_to_search') if s.get('spotify_to_search') is not none else (s.get('likes_later') or 0) + (s.get('playlist_later') or 0)) %}
 {% set partial = not run.dry_run and run.status=='ok' and s.get('ytm_pending') %}
-<div class="run-head"><a class="back" href="/">{{ icon('chev') }}Home</a>
-<div class="pagehead"><h1>{{ 'Listening history' if run.kind=='plays' else 'Preview' if run.dry_run else 'Sync' }}</h1>
-<span class="tag {{ 'bad' if run.status=='error' else 'warn' if partial else '' if run.dry_run or run.status=='running' else 'ok' }}">{{ 'Failed' if run.status=='error' else 'Running' if run.status=='running' else 'Partial' if partial else 'Nothing changed' if run.dry_run else 'Done' }}</span></div>
-<p class="sub">{{ run.started|when }}{% if run.dry_run and run.status=='ok' %}. Nothing was changed: this is what a sync would do.{% endif %}</p></div>
+{% set n_likes, n_songs = (s.get('liked_on_ytm') or 0) + (s.get('liked_on_spotify') or 0), (s.get('added_to_ytm_playlists') or 0) + (s.get('added_to_spotify_playlists') or 0) %}
+{% if not n_likes and not n_songs %}{% set n_likes, n_songs = (likes.spotify or [])|length + (likes.ytm or [])|length, lists|map(attribute='songs')|map('length')|sum %}{% endif %}
+{% set unsure, missing = (s.get('likes_review') or 0) + (s.get('playlist_review') or 0), (s.get('likes_none') or 0) + (s.get('playlist_none') or 0) %}
+{% set verb = 'Would add' if run.dry_run else 'Added' %}
+{% set what_n %}{% if n_likes %}{{ n_likes|n('like') }}{% endif %}{% if n_likes and n_songs %} and {% endif %}{% if n_songs %}{{ n_songs|n('playlist song') }}{% endif %}{% endset %}
+{% set go_on = run.dry_run and in_setup %}
+<div class="run-head"><a class="back" href="{{ '/setup/first-sync' if go_on else '/' }}">{{ icon('chev') }}{{ 'Setup' if go_on else 'Home' }}</a>
+<h1>{% if run.kind=='plays' %}Listening history{% elif run.status=='error' %}The {{ 'preview' if run.dry_run else 'sync' }} stopped{% elif run.status=='running' %}{{ 'Previewing' if run.dry_run else 'Syncing' }}{% elif s.get('spotify_likes') is none %}{{ 'Preview' if run.dry_run else 'Sync' }}{% elif n_likes or n_songs %}{{ verb }} {{ what_n }}{% elif run.status=='ok' and not wait and not lists and not left_over and not unsure and not s.get('ytm_pending') %}Everything is in step{% else %}{{ 'Nothing to add yet' if run.dry_run else 'Nothing added this time' }}{% endif %}</h1>
+<p class="sub"><span class="tag {{ 'bad' if run.status=='error' else 'warn' if partial else '' if run.dry_run or run.status=='running' else 'ok' }}">{{ icon('x' if run.status=='error' else 'eye' if run.dry_run else 'clock' if partial or run.status=='running' else 'check') }}{{ 'Failed' if run.status=='error' else 'Running' if run.status=='running' else 'Partial' if partial else 'Preview' if run.dry_run else 'Done' }}</span> {{ run.started|when }}{% if run.dry_run and run.status=='ok' %}. Nothing was changed.{% endif %}</p>
 {% if run.status=='error' %}{% set first = (run.error or '').strip().split('\n')[0] %}
-<p class="note bad">{{ first|plain or 'Stopped.' }}<small class="raw">{{ first }}</small></p>
+<p class="note bad">{{ first|plain or 'Stopped.' }}<small class="raw">{{ first }}</small></p>{% endif %}
+{% set fix = run.error|fix if run.status=='error' and newest else none %}
+{% if newest and run.kind != 'plays' and (run.dry_run or run.status=='error') %}<div class="actions">
+{% if fix %}<a class="btn main" href="{{ fix.to }}"{% if fix.to.startswith('http') %} target="_blank" rel="noopener"{% endif %}>{{ icon('ext' if fix.to.startswith('http') else 'arrow') }}{{ fix.text }}</a>{% endif %}
+{% if fix or run.status=='error' or n_likes or n_songs %}<form method="post" action="/sync"><input type="hidden" name="next" value="{{ '/setup/done' if go_on else '/' }}"><button class="btn{{ '' if fix else ' main' }}" name="dry" value="{{ 1 if run.dry_run and run.status=='error' else 0 }}">{{ icon('sync') }}{{ 'Try again' if run.status=='error' else 'Start syncing' if go_on else 'Sync now' }}</button></form>{% endif %}</div>
+{% elif run.status=='ok' and unsure and to_check() %}<div class="actions"><a class="btn" href="/library/check">{{ icon('flag') }}{{ to_check()|n('song') }} to check</a></div>{% endif %}
+{% if run.status=='running' and is_running %}{% include "_progress.html" %}{% endif %}</div>
 {% if '\n' in (run.error or '') %}<details class="fold"><summary><h2>Details</h2>{{ icon('chev') }}</summary><pre class="err">{{ run.error }}</pre></details>{% endif %}
-{% elif run.status=='running' and is_running %}{% include "_progress.html" %}
-{% elif run.status=='running' %}<p class="note">Running.</p>{% endif %}
 {% if s.get('ytm_library_at') %}<p class="hint">{{ icon('info') }}<span>YouTube library as read {{ s.ytm_library_at|when }} (today’s YouTube allowance is used up).</span></p>{% endif %}
 {% for n in s.get('notes') or [] %}<p class="note warn">{{ n }}</p>{% endfor %}
-{% set verb = 'Would add' if run.dry_run else 'Added' %}
-{% if run.status != 'error' and run.kind != 'plays' %}<section><dl class="tiles">
-<div><dt><span class="svc sp"></span>Spotify likes</dt><dd>{{ '{:,}'.format(s.spotify_likes) if s.get('spotify_likes') is not none else '–' }}</dd></div>
-<div><dt><span class="svc yt"></span>YouTube likes</dt><dd>{{ '{:,}'.format(s.ytm_likes) if s.get('ytm_likes') is not none else '–' }}</dd></div>
-<div><dt>Playlists</dt><dd>{{ s.get('playlists_synced','–') }}</dd></div>
-<div><dt>To check</dt><dd>{{ (s.get('likes_review') or 0) + (s.get('playlist_review') or 0) }}</dd></div>
-<div><dt>Not found</dt><dd>{{ (s.get('likes_none') or 0) + (s.get('playlist_none') or 0) }}</dd></div>
-<div><dt>Look up later</dt><dd>{{ '{:,}'.format(left_over) }}</dd></div>
-</dl>{% if s.get('spotify_likes') is none and run.status == 'ok' and run.kind != 'plays' %}<p class="muted">Likes and playlists could not be read in this run{% if s.get('notes') %}; see above{% endif %}.</p>{% endif %}</section>{% endif %}
+{% if run.status == 'ok' and run.kind != 'plays' and s.get('spotify_likes') is none %}<p class="muted">Likes and playlists could not be read in this run{% if s.get('notes') %}; see above{% endif %}.</p>{% endif %}
 {% if wait %}<section><div class="head"><h2>Waiting</h2></div><ul class="rows">{% for w in wait %}
 <li><span class="mark">{% if w.kind %}<span class="svc {{ w.kind }}"></span>{% else %}{{ icon('clock') }}{% endif %}</span><span class="grow"><b>{{ w.text }}</b><small>{{ w.sub }}</small></span></li>{% endfor %}</ul></section>{% endif %}
 
@@ -36,6 +37,9 @@
 {% else %}<div class="fold flat">{{ what() }}</div>{% endif %}
 {% endfor %}</section>{% endif %}
 
-{% if not likes.spotify and not likes.ytm and not lists and not wait and not left_over and not s.get('ytm_pending') and not ((s.get('likes_review') or 0) + (s.get('playlist_review') or 0)) and run.status == 'ok' and s.get('spotify_likes') is not none %}
-<section class="empty-state">{{ icon('check') }}<h2>Everything is in step</h2><p>No changes needed.</p></section>{% endif %}
+{% if run.status == 'ok' and run.kind != 'plays' and s.get('spotify_likes') is not none %}<section><div class="head"><h2>In all</h2></div><dl class="tiles">
+<div><dt><span class="svc sp"></span>Spotify likes</dt><dd>{{ '{:,}'.format(s.spotify_likes) }}</dd></div>
+{% if s.get('ytm_likes') is not none %}<div><dt><span class="svc yt"></span>YouTube likes</dt><dd>{{ '{:,}'.format(s.ytm_likes) }}</dd></div>{% endif %}
+{% for label, v in (('Playlists', s.get('playlists_synced')), ('To check', unsure), ("Not found", missing), ('Look up later', left_over)) %}{% if v %}<div><dt>{{ label }}</dt><dd>{{ '{:,}'.format(v) }}</dd></div>{% endif %}{% endfor %}
+</dl></section>{% endif %}
 {% endblock %}

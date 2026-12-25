@@ -11,9 +11,9 @@
 {% if st.spotify %}
 <details class="fold" id="spotify"><summary><span class="svc sp"></span><span class="grow"><b>Spotify</b><small>{{ st.spotify.name }}</small></span><span class="tag ok">Connected</span>{{ icon('chev') }}</summary>
 <div class="in">{% if st.spotify_search_wait %}<p class="note warn">Spotify paused searches until {{ st.spotify_search_wait|when }}. Likes and playlists still sync.</p>{% endif %}
-<p class="muted">App key <code>{{ st.spotify_id_masked }}</code>, secret hidden.</p>
+<p class="muted">App key <code>{{ st.spotify_id_masked }}</code>, secret hidden. Spotify asks you to sign in again every 6 months{% if st.spotify_until %}, next by {{ st.spotify_until|when }}{% endif %}.</p>
 <div class="actions"><a class="btn" href="/auth/spotify">{{ icon('sync') }}Sign in again</a><a class="btn" href="/setup/spotify-keys">{{ icon('key') }}Replace keys</a>{{ drop('spotify', 'Disconnect Spotify') }}</div>
-<details><summary class="btn small">{{ icon('eye') }}What it can access</summary><div class="chips">{% for s in scopes %}<code>{{ s }}</code>{% endfor %}</div></details></div></details>
+<details><summary class="btn small">{{ icon('eye') }}What it can access</summary><ul class="can">{% for s in can %}<li>{{ s }}</li>{% endfor %}</ul></details></div></details>
 {% else %}<a class="fold flat" href="/setup/{{ 'spotify-keys' if st.spotify_app else 'spotify-app' }}"><span class="svc sp"></span><span class="grow"><b>Spotify</b><small>Not connected</small></span><span class="go">Connect</span>{{ icon('chev') }}</a>{% endif %}
 
 {% if st.ytm %}
@@ -30,10 +30,10 @@
 <section><h2>Extras</h2><p class="muted">All optional</p>
 <div class="folds" id="youtube">
 {% if st.relay %}{% set r = st.relay %}
-<details class="fold" id="relay"{% if not mac %} open{% endif %}><summary><span class="mark">{{ icon('mac') }}</span><span class="grow"><b>Fast YouTube Music</b><small>Through your Mac, no daily limit</small></span><span class="tag {{ 'ok' if mac else 'warn' if r.online else 'bad' }}">{{ 'signed in' if mac else 'sign-in needed' if r.online else 'offline' }}</span>{{ icon('chev') }}</summary>
+<details class="fold" id="relay"{% if not mac %} open{% endif %}><summary><span class="mark">{{ icon('mac') }}</span><span class="grow"><b>Fast YouTube Music</b><small>Through your Mac, no daily limit</small></span><span class="tag {{ 'ok' if mac else 'warn' if r.online else 'bad' }}">{{ 'Connected' if mac else 'Sign-in needed' if r.online else 'Offline' }}</span>{{ icon('chev') }}</summary>
 <div class="in">{% include "_relay.html" %}</div></details>
 {% else %}
-<details class="fold"{% if st.headers and st.headers_check and not st.headers_check.ok %} open{% endif %}><summary><span class="mark">{{ icon('note') }}</span><span class="grow"><b>YouTube Music plays</b><small>Counts what you play there in Stats</small></span>{% if st.headers and st.headers_check and st.headers_check.ok %}<span class="tag ok">On</span>{% elif st.headers %}<span class="tag bad">Needs attention</span>{% endif %}{{ icon('chev') }}</summary>
+<details class="fold"{% if st.headers and st.headers_check and not st.headers_check.ok %} open{% endif %}><summary><span class="mark">{{ icon('note') }}</span><span class="grow"><b>YouTube Music plays</b><small>Advanced: counts what you play there in Stats</small></span>{% if st.headers and st.headers_check and st.headers_check.ok %}<span class="tag ok">On</span>{% elif st.headers %}<span class="tag bad">Needs attention</span>{% endif %}{{ icon('chev') }}</summary>
 <div class="in">{% if st.headers and st.headers_check and not st.headers_check.ok %}<p class="note bad">{{ 'Signed out: paste a fresh sign-in.' if st.headers_check.expired else st.headers_check.error }}</p>{% endif %}
 {% if st.headers %}<div class="actions">{{ drop('headers', 'Remove sign-in', 'x') }}</div>{% endif %}
 <ol class="steps">
@@ -47,8 +47,9 @@
 {% endif %}
 {% if mcp %}
 <details class="fold" id="claude"{% if st.spotify and apps and not sp_playback %} open{% endif %}><summary><span class="mark">{{ icon('claude') }}</span><span class="grow"><b>Claude</b><small>Search, like and ask about your music</small></span>{% if apps %}<span class="tag ok">{{ apps|length }} connected</span>{% endif %}{{ icon('chev') }}</summary>
-<div class="in"><p class="muted">In Claude: Settings › Connectors › Add custom connector. Sign in with this site’s password.</p>{{ copy(mcp_url) }}
-<details><summary class="btn small">{{ icon('note') }}Claude Code</summary>{{ copy('claude mcp add --transport http musicsync ' ~ mcp_url) }}</details>
+<div class="in">{% if LOCAL %}<p class="muted">Run this once in a terminal on this computer, for Claude Code. The Claude app needs Music sync on a public https address.</p>{{ copy('claude mcp add --transport http musicsync ' ~ mcp_url) }}
+{% else %}<p class="muted">In Claude: Settings › Connectors › Add custom connector. Sign in with this site’s password.</p>{{ copy(mcp_url) }}
+<details><summary class="btn small">{{ icon('note') }}Claude Code</summary>{{ copy('claude mcp add --transport http musicsync ' ~ mcp_url) }}</details>{% endif %}
 {% if st.spotify and not sp_playback %}<p class="note warn">To let Claude play and pause, sign in to Spotify once more.</p><div class="actions"><a class="btn" href="/auth/spotify">{{ icon('sync') }}Sign in to Spotify again</a></div>{% endif %}
 {% if apps %}<h3>Connected apps</h3><ul class="rows">{% for a in apps %}<li><span class="grow"><b>{{ a.who }}</b><small>Allowed {{ a.created|when }}{% if a.ip %} from {{ a.ip }}{% endif %} · used {{ a.last_used|ago }}</small></span>
 <form method="post" action="/setup/claude-disconnect"><input type="hidden" name="grant" value="{{ a.grant_id }}"><button class="btn small danger" aria-label="Disconnect {{ a.who }}">{{ icon('x') }}Disconnect</button></form></li>{% endfor %}</ul>

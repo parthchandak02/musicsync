@@ -1,17 +1,17 @@
 {% extends "base.html" %}{% block title %}To check · Music sync{% endblock %}{% block main %}
 {% include "_library_head.html" %}
 <section class="empty-state" data-done {% if rows %}hidden{% endif %}>{{ icon('check') }}<h2>Nothing to check</h2><p>Songs it isn’t sure about show up here after a sync.</p><a class="btn" href="/library">{{ icon('library') }}See playlists</a></section>
-{% if rows %}<p class="lead" data-lead>{{ total|n('song') }}. Pick the same recording, or skip.</p>{% endif %}
+{% if rows %}<p class="lead" data-lead>{{ total|n('song') }}. Pick the same recording.</p>{% endif %}
 <div class="checks">
 {% for r in rows %}{% set src_svc = 'sp' if r.m.from_service=='spotify' else 'yt' %}{% set to = 'ytm' if r.m.from_service=='spotify' else 'spotify' %}
 <section class="rv">
 <div class="rv-src">{{ art(r.src.extra|cover, r.src.title, 'xl') }}
-<span class="grow"><small><span class="svc {{ src_svc }}"></span>{{ 'Spotify' if src_svc == 'sp' else 'YouTube Music' }}</small><h2>{{ r.src.title }}</h2><small>{{ r.src.artists|join(', ') }}{% if r.src.duration_ms %} · {{ (r.src.duration_ms//60000) }}:{{ '%02d' % ((r.src.duration_ms//1000)%60) }}{% endif %}</small></span></div>
+<span class="grow"><small><span class="svc {{ src_svc }}"></span>{{ 'Spotify' if src_svc == 'sp' else 'YouTube Music' }}</small><h2>{{ r.src.title }}</h2><small>{{ r.src.artists|join(', ') }}{% if r.src.duration_ms %} · {{ r.src.duration_ms|clock }}{% endif %}</small></span></div>
 <form method="post" action="/review" data-choose>
 <input type="hidden" name="from_service" value="{{ r.m.from_service }}"><input type="hidden" name="source_id" value="{{ r.m.source_id }}">{% for a in r.also %}<input type="hidden" name="also" value="{{ a }}">{% endfor %}
 <p class="rv-ask"><span class="svc {{ 'yt' if to == 'ytm' else 'sp' }}"></span>Which one on {{ 'YouTube Music' if to == 'ytm' else 'Spotify' }}?</p>
-<ul class="rows">
-{% for c in r.cands %}<li>{{ art(c.extra|cover or track_image(to, c.id), c.title) }}<span class="grow"><b>{{ c.title }}</b><small>{{ c.artists|join(', ') }}{% if c.duration_ms %} · {{ (c.duration_ms//60000) }}:{{ '%02d' % ((c.duration_ms//1000)%60) }}{% endif %}</small></span>
+<ul class="rows picks">
+{% for c in r.cands %}<li>{{ art(c.extra|cover or track_image(to, c.id), c.title) }}<span class="grow"><b>{{ c.title }}</b><small>{{ c.artists|join(', ') }}{% if c.duration_ms %} · {{ c.duration_ms|clock }}{% set gap = ((c.duration_ms - r.src.duration_ms) / 1000)|round|int if r.src.duration_ms else 0 %}{% if gap|abs > 2 %} <span class="gap">({{ (gap|abs * 1000)|clock }} {{ 'longer' if gap > 0 else 'shorter' }})</span>{% endif %}{% endif %}</small>{% if loop.first and r.cands|length > 1 %}<span class="tag ok">Closest</span>{% endif %}</span>
 <button class="btn" name="choice" value="{{ c.id }}">{{ icon('check') }}Use<span class="sr"> {{ c.title }}</span></button></li>{% endfor %}
 </ul>
 <button class="btn small" name="choice" value="">{{ icon('x') }}None of these</button>

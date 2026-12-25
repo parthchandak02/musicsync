@@ -7,6 +7,6 @@
 <form method="post" action="/login" class="form"><input type="hidden" name="next" value="{{ next }}">
 <label>Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <button class="btn main">{{ icon('key') }}Sign in</button></form>
-<details class="help"><summary class="btn small">{{ icon('info') }}Where is it?</summary><p class="muted">Shown in the terminal the first time Music sync starts, unless you chose your own (MUSICSYNC_PASSWORD).</p></details>
+<details class="help"{% if msg %} open{% endif %}><summary class="btn small">{{ icon('info') }}Where is it?</summary><p class="muted">Shown in the terminal the first time Music sync starts, unless you chose your own (MUSICSYNC_PASSWORD).</p></details>
 {% endif %}</section>
 {% endblock %}

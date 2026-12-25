@@ -90,13 +90,16 @@ with db.db() as con:
         con.execute("INSERT INTO playlist_links VALUES (?,?,?,1,?)", (f"q{k}", f"z{k}", name, now))
         con.execute("INSERT INTO playlist_snapshots (service, playlist_id, taken, items) VALUES ('spotify',?,?,?)", (f"q{k}", now, json.dumps(ids)))
     cur = con.execute("INSERT INTO sync_runs (kind, dry_run, started, finished, status, summary) VALUES ('sync',1,?,?,'ok',?)",
-        (now - 3 * 86400, now - 3 * 86400 + 95, json.dumps({"spotify_likes": 812, "ytm_likes": 403, "liked_on_ytm": 420, "liked_on_spotify": 11, "added_to_ytm_playlists": 96, "playlists_synced": 9, "likes_review": 14, "likes_none": 6, "notes": []})))
-    for i in range(5):
-        con.execute("INSERT INTO sync_actions (run_id, action, service, target, track_id, detail, done) VALUES (?,?,?,?,?,?,0)",
-            (cur.lastrowid, "like", "ytm", "likes", f"v{i}", f"Song {i} by Artist {i}"))
-    for name, song in [("Road trip", "Yellow by Coldplay"), ("Road trip", "Fix You by Coldplay"), ("Sunday morning", "Kesariya by Arijit Singh")]:
-        con.execute("INSERT INTO sync_actions (run_id, action, service, target, track_id, detail, done) VALUES (?,?,?,?,?,?,0)",
-            (cur.lastrowid, "playlist_add", "ytm", "y1", "x", f"{name}\t{song}"))
+        (now - 3 * 86400, now - 3 * 86400 + 95, json.dumps({"spotify_likes": 628, "ytm_likes": 219, "liked_on_ytm": 420, "liked_on_spotify": 11, "added_to_ytm_playlists": 96, "playlists_synced": 9, "likes_review": 14, "likes_none": 6, "notes": []})))
+    act, rnd = "INSERT INTO sync_actions (run_id, action, service, target, track_id, detail, done) VALUES (?,?,?,?,?,?,0)", random.Random(3)
+    song = lambda: f"{rnd.choice('Golden Paper Midnight River Neon Quiet Summer Glass'.split())} {rnd.choice('Hours Lights Garden Signals Roads Weather'.split())} by {rnd.choice(artists)}"
+    for i in range(420):
+        con.execute(act, (cur.lastrowid, "like", "ytm", "likes", f"v{i}", song()))
+    for i in range(11):
+        con.execute(act, (cur.lastrowid, "like", "spotify", "likes", f"w{i}", song()))
+    for name, k in (("Road trip", 42), ("Gym", 38), ("Sunday morning", 16)):
+        for _ in range(k):
+            con.execute(act, (cur.lastrowid, "playlist_add", "ytm", "y1", "x", f"{name}\t{song()}"))
     if mode != "preview":
         con.execute("INSERT INTO sync_runs (kind, dry_run, started, finished, status, error) VALUES ('sync',0,?,?,'error','SpotifyError: 403 Active premium subscription required')", (now - 97200, now - 97190))
         if mode != "failed":

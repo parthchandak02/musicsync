@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "parts.html" import copy, ext, field %}{% from "icons.html" import icon, art, glow, shelf %}{% block title %}Setup · Music sync{% endblock %}{% block body %}in-setup{% endblock %}
+{% extends "base.html" %}{% from "parts.html" import copy, ext, field %}{% from "icons.html" import icon, twin, shelf %}{% block title %}Setup · Music sync{% endblock %}{% block body %}in-setup{% endblock %}
 {% block header %}
 <header class="top"><a class="brand" href="{{ '/' if st.spotify or st.ytm else '/setup' }}"><img src="/static/icon.svg" alt="" width="30" height="30">Music sync</a>
 {% if (st.spotify or st.ytm) and screen != 'done' %}<a class="btn small later" href="/">{{ 'Close' if synced else 'Finish later' }}</a>{% endif %}</header>
@@ -24,71 +24,90 @@
 <li>{{ icon('clock') }}<span><b>About 10 minutes</b><small>Easiest on a computer. You can stop and come back.</small></span></li></ul>
 <p class="muted">You’ll make a small free app at each service, so the keys are yours alone. Every step shows what to press and what to paste.</p>
 <div class="actions">{{ next('spotify-app', 'Start with Spotify', 'main') }}</div></div>
-<div class="twin" aria-hidden="true"><span class="disc sp"></span><span class="disc yt"></span><span class="mid"></span></div>
+{{ twin() }}
 
 {% elif screen == 'spotify-app' %}
 <div class="task"><h1>Create your Spotify app</h1>
-<p class="sub">Sign in with the account you want to sync, fill in the form like this, and press Save.</p>
-<div class="actions">{{ ext('https://developer.spotify.com/dashboard/create', 'Open Spotify') }}{{ next('spotify-keys', 'I saved it') }}</div></div>
-<div class="mirror"><p>developer.spotify.com</p><ol>
+<p class="sub">Sign in with the account you want to sync, then fill in the form like this.</p>
+<div class="actions">{{ ext('https://developer.spotify.com/dashboard/create', 'Open Spotify') }}</div></div>
+<div class="mirror"><h2>On Spotify’s page</h2><ol>
 {{ field('App name', 'Music sync') }}{{ field('App description', 'Keeps my music in step') }}
 {{ field('Redirect URIs', redirect, 'Paste it, then press Add') }}
-{{ field('Which API/SDKs are you planning to use?', note='Tick Web API') }}
-{{ field('Agree to the terms, then', press='Save') }}</ol></div>
+{{ field('Anything else', note='Leave Website empty. If it asks for an API, tick Web API') }}
+{{ field('Tick the box to accept the terms', press='Save') }}</ol></div>
+<div class="then">{{ next('spotify-keys', 'I saved it') }}</div>
+
+{% elif screen == 'spotify-keys' and st.spotify and not msg and not typed %}
+<div class="task wide"><h1>Spotify is connected</h1><p class="sub">Signed in as {{ st.spotify.name }}.</p>
+<div class="actions"><a class="btn main" href="/setup">{{ icon('arrow') }}Continue</a></div>
+<details class="alt"><summary class="btn small">{{ icon('key') }}Use other keys</summary>{{ keys('/setup/spotify-app', '32 letters and numbers', 'Check and sign in', true) }}</details></div>
 
 {% elif screen == 'spotify-keys' %}
-<div class="task">{% if st.spotify_app and not st.spotify and not typed %}<h1>Sign in to Spotify</h1>
+{% set help %}<details class="alt"><summary class="btn small">{{ icon('info') }}Spotify shows an error?</summary><p class="muted">“Invalid redirect URI” means this address is missing in your app, or differs by a character. Under Basic Information press Edit, add it, then Save:</p>{{ copy(redirect) }}<p class="muted">Syncing someone else’s Spotify? Add their email under User Management in the app first.</p></details>{% endset %}
+{% if st.spotify_app and not st.spotify and not typed %}<div class="task wide"><h1>Sign in to Spotify</h1>
 {{ alert() }}<p class="sub">Your keys work. Press Agree on Spotify’s page and you’ll come back here.</p>
 <div class="actions"><a class="btn main" href="/auth/spotify">{{ icon('arrow') }}Sign in to Spotify</a></div>
-<details class="alt"><summary class="btn small">{{ icon('key') }}Use other keys</summary>{{ keys('/setup/spotify-app', '32 letters and numbers', 'Check and sign in') }}</details>
-{% else %}<h1>Paste its keys</h1>
-<p class="sub">Open your new app on Spotify, then Settings. Both are under Basic Information.</p>
-{{ keys('/setup/spotify-app', '32 letters and numbers', 'Check and sign in') }}{% endif %}
-<details class="alt"><summary class="btn small">{{ icon('info') }}Spotify shows an error?</summary><p class="muted">“Invalid redirect URI” means this address is missing in your app’s Settings, or differs by a character:</p>{{ copy(redirect) }}<p class="muted">Syncing someone else’s Spotify? Add their email under User Management in the app first.</p></details></div>
-<div class="mirror"><p>developer.spotify.com › Settings</p><ol>
-{{ field('Client ID', note='Copy it into the first box') }}{{ field('Below it', press='View client secret', note='Copy it into the second box') }}</ol>
-<a class="btn small" href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">{{ icon('ext') }}Open your apps</a></div>
+<details class="alt"><summary class="btn small">{{ icon('key') }}Use other keys</summary>{{ keys('/setup/spotify-app', '32 letters and numbers', 'Check and sign in', true) }}</details>{{ help }}</div>
+{% else %}<div class="task"><h1>Paste your Spotify keys</h1>
+<p class="sub">After Save, Spotify opens your app’s page. Both keys are there.</p>
+<div class="actions"><a class="btn small" href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">{{ icon('ext') }}Open your apps</a></div></div>
+<div class="mirror"><h2>On Spotify’s page</h2><ol>
+{{ field('Client ID', note='Copy it into the first box') }}{{ field('Below it', press='View client secret', note='Then copy it into the second box') }}
+{{ field('Don’t see them?', note='Open Basic Information or Settings') }}</ol></div>
+<div class="then">{{ keys('/setup/spotify-app', '32 letters and numbers', 'Check and sign in') }}{{ help }}</div>{% endif %}
 
 {% elif screen == 'google-api' %}
-<div class="task"><h1>Turn on YouTube</h1>
-{% if yt_error and yt_plain %}<p class="note warn">{{ yt_plain }}</p>{% endif %}
-<p class="sub">Sign in with the Google account you use for YouTube Music.</p>
-<div class="actions">{{ ext('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'Open Google') }}
-{% if yt_error %}<form method="post" action="/setup/ytm-check"><button class="btn" data-next>{{ icon('sync') }}Test again</button></form>{% else %}{{ next('google-consent', 'It’s on') }}{% endif %}</div></div>
-<div class="mirror"><p>console.cloud.google.com</p><ol>
-{{ field('First time here? Google asks for a project', press='Create project', note='Any name works') }}
-{{ field('On “YouTube Data API v3”', press='Enable') }}</ol></div>
+<div class="task"><h1>{{ 'Turn on YouTube' if yt_error and yt_plain else 'Let your app use YouTube' }}</h1>
+{% if yt_error and yt_plain %}<p class="note warn">{{ yt_plain }}</p><p class="sub">Your keys and sign-in are saved. This is the only thing missing.</p>
+{% else %}<p class="sub">Sign in with the Google account you use for YouTube Music.</p>{% endif %}
+<div class="actions">{{ ext('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'Open Google') }}</div></div>
+<div class="mirror"><h2>On Google’s page</h2><ol>
+{% if not yt_error %}{{ field('First time here?', note='Accept the terms. Google may also ask you to turn on 2-Step Verification') }}
+{{ field('If it asks for a project', press='Create project', note='Any name works') }}{% else %}{{ field('Project name at the top', note='Pick the one you made for Music sync') }}{% endif %}
+{{ field('YouTube Data API v3', press='Enable') }}</ol></div>
+<div class="then">{% if yt_error %}<form method="post" action="/setup/ytm-check"><button class="btn" data-next>{{ icon('sync') }}Test again</button></form>{% else %}{{ next('google-consent', 'It’s on') }}{% endif %}</div>
 
 {% elif screen == 'google-consent' %}
 <div class="task"><h1>Name your Google app</h1>
-<p class="sub">Google shows this name when you sign in. Press Get started and fill in four short parts.</p>
-<div class="actions">{{ ext('https://console.cloud.google.com/auth/overview', 'Open Google') }}{{ next('google-publish', 'I created it') }}</div></div>
-<div class="mirror"><p>Google Auth Platform</p><ol>
+<p class="sub">Google shows this name when you sign in. Fill in each part and press Next.</p>
+<div class="actions">{{ ext('https://console.cloud.google.com/auth/overview', 'Open Google') }}</div></div>
+<div class="mirror"><h2>On Google’s page</h2><ol>
+{{ field('Check the project name at the top is the one you just made, then', press='Get started') }}
 {{ field('App name', 'Music sync') }}{{ field('User support email', note='Pick yours') }}
-{{ field('Audience', note='External') }}{{ field('Contact information', note='Your email') }}
-{{ field('Agree to the policy, then', press='Create') }}</ol></div>
+{{ field('Audience', note='Choose External') }}{{ field('Contact information', note='Your email') }}
+{{ field('Tick the box to agree, press Continue, then', press='Create') }}</ol></div>
+<div class="then">{{ next('google-publish', 'I created it') }}</div>
 
 {% elif screen == 'google-publish' %}
 <div class="task"><h1>Publish it</h1>
-<p class="sub">Without this, Google signs you out every 7 days. It isn’t listed anywhere, and you can ignore anything about verification.</p>
-<div class="actions">{{ ext('https://console.cloud.google.com/auth/audience', 'Open Google') }}{{ next('google-client', 'It says In production') }}</div></div>
-<div class="mirror"><p>Google Auth Platform › Audience</p><ol>
-{{ field('Publishing status: Testing', press='Publish app') }}{{ field('In the box that opens', press='Confirm') }}</ol></div>
+<p class="sub">Without this, Google signs you out every 7 days. Your app isn’t listed anywhere, and you can ignore anything about verification.</p>
+<div class="actions">{{ ext('https://console.cloud.google.com/auth/audience', 'Open Google') }}</div></div>
+<div class="mirror"><h2>On Google’s page</h2><ol>
+{{ field('Publishing status: Testing', press='Publish app') }}{{ field('In the box that opens', press='Confirm') }}</ol>
+<details class="alt" data-stuck><summary class="btn small">{{ icon('info') }}Publish app is greyed out?</summary>
+<p>Google now asks some people for a homepage and a privacy page first.</p>
+<p><b>You have a website:</b> <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">open Branding</a>, add your homepage, privacy page and domain, press Save, then publish.</p>
+<p><b>You don’t:</b> stay in Testing. On the same page, under Test users, press Add users and add your own Google email. Everything works, but you sign in again every 7 days.</p></details></div>
+<div class="then">{{ next('google-client', 'Published, or I’m a test user') }}</div>
 
 {% elif screen == 'google-client' %}
-<div class="task"><h1>Create its keys</h1>
+<div class="task"><h1>Create your Google keys</h1>
 <p class="sub">Google shows the secret only once, so paste both here before closing its window.</p>
-<div class="actions">{{ ext('https://console.cloud.google.com/auth/clients/create', 'Open Google') }}</div>
-{{ keys('/setup/ytm-app', '….apps.googleusercontent.com', 'Check keys', not typed) }}</div>
-<div class="mirror"><p>Google Auth Platform › Create client</p><ol>
-{{ field('Application type', 'TVs and Limited Input devices', 'Other types are refused') }}{{ field('Name', 'Music sync') }}
-{{ field('Then', press='Create') }}{{ field('In the box that opens', note='Copy the Client ID and the Client secret') }}</ol></div>
+<div class="actions">{{ ext('https://console.cloud.google.com/auth/clients/create', 'Open Google') }}</div></div>
+<div class="mirror"><h2>On Google’s page</h2><ol>
+{{ field('Application type', note='Choose TVs and Limited Input devices. Other types are refused') }}{{ field('Name', 'Music sync') }}
+{{ field('Then', press='Create') }}{{ field('In the window that opens', note='Copy the Client ID and the Client secret') }}</ol></div>
+<div class="then">{{ keys('/setup/ytm-app', '….apps.googleusercontent.com', 'Check keys', not typed) }}</div>
+
+{% elif screen == 'google-code' and st.ytm_ok and not pend %}
+<div class="task wide"><h1>YouTube Music is connected</h1>
+<div class="actions"><a class="btn main" href="/setup">{{ icon('arrow') }}Continue</a></div></div>
 
 {% elif screen == 'google-code' %}
 <div class="task">{% if pend and not code_over %}<h1>Enter this code</h1>
-<p class="sub">Open Google, type the code, and allow access to your YouTube Music account.</p>
+<p class="sub">Open Google, type the code, and pick the account or channel you use in YouTube Music.</p>
 <p class="code" aria-label="Code {{ pend.user_code }}">{{ pend.user_code }}</p>
-<div class="actions"><a class="btn main" href="{{ pend.verification_url }}" target="_blank" rel="noopener" data-copy-too="{{ pend.user_code }}">{{ icon('ext') }}Copy code and open Google</a></div>
+<div class="actions"><a class="btn main" href="{{ pend.verification_url }}" target="_blank" rel="noopener" data-copy-too="{{ pend.user_code }}">{{ icon('ext') }}Copy code and open Google</a><span class="muted" data-copied role="status"></span></div>
 <p class="polling" data-poll="{{ pend.interval or 5 }}" role="status">{{ icon('sync') }}<span>Waiting for Google. This page moves on by itself.</span></p>
 <noscript><form method="post" action="/setup/ytm-finish"><button class="btn">{{ icon('check') }}I approved it</button></form></noscript>
 {{ alert() }}
@@ -98,9 +117,9 @@
 <div class="actions">{% if st.ytm %}<form method="post" action="/setup/ytm-check"><button class="btn main">{{ icon('sync') }}Test again</button></form>{% endif %}
 <form method="post" action="/setup/ytm-start"><button class="btn {{ 'main' if not st.ytm }}">{{ icon('key') }}Get a code</button></form></div>{% endif %}
 <details class="alt"><summary class="btn small">{{ icon('key') }}Use other keys</summary><p class="muted">Saved: <code>{{ st.ytm_id_masked }}</code></p>{{ next('google-client', 'Change keys') }}</details></div>
-<div class="mirror"><p>google.com/device</p><ol>
+<div class="mirror"><h2>On Google’s page</h2><ol>
 {{ field('Type the code, then', press='Continue') }}
-{{ field('“Google hasn’t verified this app”', note='That’s the app you just made. Press Advanced, then Go to Music sync') }}
+{{ field('“Google hasn’t verified this app”', note='It means the app you just made. Press Advanced, then Go to Music sync') }}
 {{ field('Manage your YouTube account', press='Allow') }}</ol></div>
 
 {% elif screen == 'first-sync' %}
@@ -123,12 +142,14 @@
 {% if newest %}<section class="under"><div class="head"><h2>Found in your library</h2></div>{{ shelf(newest) }}</section>{% endif %}
 
 {% elif screen == 'done' %}
+{% set s = preview.summary|fromjson if preview and preview.summary else {} %}
 <div class="task wide"><h1>You’re all set</h1>
-<p class="sub">{{ 'The first sync is running. ' if is_running }}From now on it syncs every day at {{ sync_at() }}, as long as this app is running.</p>
+<p class="sub">{{ 'The first sync is running. ' if is_running }}{% if s.get('ytm_days') and s.ytm_days > 1 %}YouTube’s daily limit spreads it over about {{ s.ytm_days }} days. {% endif %}After that it syncs every day at {{ sync_at() }}, as long as this app is running.</p>
 <div class="actions"><a class="btn main" href="/">{{ icon('home') }}Open Home</a><a class="btn" href="/stats">{{ icon('chart') }}See your stats</a></div>
 <section class="under"><div class="head"><h2>Extras, whenever you like</h2></div><ul class="rows links">
+{% if to_check() %}<li><a href="/library/check"><span class="mark warn">{{ icon('flag') }}</span><span class="grow"><b>{{ to_check()|n('song') }} to check</b><small>Pick the right match</small></span>{{ icon('chev') }}</a></li>{% endif %}
 {% if mcp %}<li><a href="/settings#claude"><span class="mark">{{ icon('claude') }}</span><span class="grow"><b>Ask Claude</b><small>Search, like and ask about your music</small></span>{{ icon('chev') }}</a></li>{% endif %}
-<li><a href="/settings#youtube"><span class="mark">{{ icon('note') }}</span><span class="grow"><b>{{ 'Fast YouTube Music' if RELAY else 'YouTube Music plays' }}</b><small>{{ 'No daily limit, through your Mac' if RELAY else 'Count what you play there in Stats' }}</small></span>{{ icon('chev') }}</a></li></ul></section></div>
+<li><a href="/settings#youtube"><span class="mark">{{ icon('note') }}</span><span class="grow"><b>{{ 'Fast YouTube Music' if RELAY else 'YouTube Music plays' }}</b><small>{{ 'No daily limit, through your Mac' if RELAY else 'Advanced: count what you play there in Stats' }}</small></span>{{ icon('chev') }}</a></li></ul></section></div>
 {% endif %}
 {% if back and screen not in ('done', 'first-sync') %}<a class="back" href="/setup/{{ back }}">{{ icon('chev') }}Back</a>{% endif %}
 </article>

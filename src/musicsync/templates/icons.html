@@ -48,6 +48,11 @@
 {% set imgs = imgs|select|list %}<div class="glow" aria-hidden="true">{% for i in imgs[:3] %}<img src="{{ i }}" alt="" decoding="async" width="64" height="64">{% endfor %}</div>
 {%- endmacro %}
 
+{#- The two libraries overlapping: welcome and pages with nothing on them yet. -#}
+{%- macro twin(cls='') -%}
+<div class="twin {{ cls }}" aria-hidden="true"><span class="disc sp"></span><span class="disc yt"></span><span class="mid"></span></div>
+{%- endmacro %}
+
 {#- A row of covers: scrolls sideways on phones, one line on wide screens. -#}
 {%- macro shelf(items, round=false) -%}
 <ul class="shelf{{ ' round' if round }}" tabindex="0">{% for x in items %}<li>{{ art(x.image, x.title or x.name, 'fill round' if round else 'fill') }}<b>{{ x.title or x.name }}</b>{% if x.artists %}<small>{{ x.artists|join(', ') }}</small>{% endif %}</li>{% endfor %}</ul>

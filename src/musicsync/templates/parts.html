@@ -7,6 +7,6 @@
 {%- endmacro %}
 {#- One line of the other site's form: what the field is called there and what goes in it. -#}
 {%- macro field(name, value='', note='', press='') -%}
-<li>{% if press %}<div><small>{{ name }}</small><span class="press">{{ press }}</span>{% if note %}<small>{{ note }}</small>{% endif %}</div>
+<li>{% if press %}<div><small>{{ name }}</small><span class="do">Press <span class="press">{{ press }}</span></span>{% if note %}<small>{{ note }}</small>{% endif %}</div>
 {% else %}<div><small>{{ name }}</small>{% if value %}{{ copy(value) }}{% endif %}{% if note %}<span class="say-note">{{ note }}</span>{% endif %}</div>{% endif %}</li>
 {%- endmacro %}
