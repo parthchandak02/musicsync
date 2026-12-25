@@ -707,7 +707,7 @@ class YTM:
             e = relay.SignedOut("YouTube answered as signed out")
         if isinstance(e, relay.SignedOut):
             relay.mark_signed_out(self.con, str(e))
-            msg = "YouTube Music needs signing in again on your Mac (Setup › Sign in). Using the official API meanwhile."
+            msg = "YouTube Music needs signing in again on your Mac (Settings › Fast YouTube Music). Using the official API meanwhile."
         elif isinstance(e, relay.Blocked):
             msg = "YouTube asked the home relay to slow down; the rest goes through the official API."
         elif isinstance(e, relay.RelayError):

@@ -1,6 +1,6 @@
 {%- from "icons.html" import icon -%}
 {%- macro copy(value, label='Copy') -%}
-<div class="copy"><code>{{ value }}</code><button type="button" data-copy="{{ value }}" aria-label="Copy {{ value }}">{{ icon('copy') }}<span>{{ label }}</span></button></div>
+<div class="copy"><code>{{ value|e|replace('/', '/<wbr>'|safe) }}</code><button type="button" data-copy="{{ value }}" aria-label="Copy {{ value }}">{{ icon('copy') }}<span>{{ label }}</span></button></div>
 {%- endmacro %}
 {%- macro ext(href, text, cls='main') -%}
 <a class="btn {{ cls }}" href="{{ href }}" target="_blank" rel="noopener" data-open>{{ icon('ext') }}{{ text }}</a>

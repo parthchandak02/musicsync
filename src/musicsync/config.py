@@ -16,7 +16,20 @@ def _env(name, default=""):
 
 # Public address people open, e.g. https://music.example.com. Spotify's redirect URI is built from it.
 BASE_URL = _env("MUSICSYNC_BASE_URL", "http://127.0.0.1:8821").rstrip("/")
-TZ_NAME = _env("MUSICSYNC_TZ", "UTC")
+
+
+def _own_zone() -> str:
+    """This computer's time zone (Linux and macOS keep a link to it), else UTC."""
+    for name in (os.environ.get("TZ", "").lstrip(":"), os.path.realpath("/etc/localtime").partition("zoneinfo/")[2]):
+        try:
+            if name and ZoneInfo(name):
+                return name
+        except (ValueError, OSError, KeyError):   # KeyError: ZoneInfoNotFoundError
+            continue
+    return "UTC"
+
+
+TZ_NAME = _env("MUSICSYNC_TZ") or _own_zone()
 TZ = ZoneInfo(TZ_NAME)
 # Daily sync time in MUSICSYNC_TZ, HH:MM.
 SYNC_AT = _env("MUSICSYNC_SYNC_AT", "04:00")

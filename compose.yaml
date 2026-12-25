@@ -2,7 +2,9 @@ services:
   musicsync:
     build: .
     restart: unless-stopped
-    env_file: .env
+    env_file:   # optional: without it the app runs at http://127.0.0.1:8821 with a password it makes up
+      - path: .env
+        required: false
     volumes:
       - musicsync-data:/data
     # Only this machine can reach it; put Caddy, nginx or a Cloudflare tunnel in front for HTTPS.

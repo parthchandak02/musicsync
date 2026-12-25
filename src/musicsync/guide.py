@@ -78,7 +78,7 @@ PLAIN = [
     (r"invalid client type", "This client is the wrong type. Create a new one and choose “TVs and Limited Input devices”."),
     (r"has not been used in project|it is disabled|accessNotConfigured|SERVICE_DISABLED",
      "YouTube Data API v3 is still off in your Google project. Turn it on, wait a minute, then test again."),
-    (r"client secret is invalid|unauthorized.*secret|secret.*(wrong|mismatch)", "The secret doesn’t belong to this Client ID. Copy both again."),
+    (r"client secret is invalid|invalid client secret|unauthorized.*secret|secret.*(wrong|mismatch)", "The secret doesn’t belong to this Client ID. Copy both again."),
     (r"oauth client was not found|invalid_client|invalid client", "Those keys weren’t recognised. Copy the Client ID and the secret again, from the same app."),
     (r"not registered in the developer dashboard|user not registered|user may not be registered",
      "This Spotify account isn’t on your app’s list. Sign in with the account that made the app, or add this one under User Management."),

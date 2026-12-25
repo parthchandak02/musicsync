@@ -391,7 +391,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
 .need li { display: grid; grid-template-columns: 20px 1fr; gap: 14px; align-items: start; }
 .need li > .svc { width: 12px; height: 12px; margin: 6px 4px 0; }
 .need li > span:last-child { display: grid; }
-.mirror { border-radius: var(--r); background: var(--surf); padding: 8px 20px 20px; min-width: 0; }
+.mirror { border-radius: var(--r); background: var(--surf); padding: 8px 20px 20px; min-width: 0; align-self: start; }
 .mirror > p { padding: 10px 0 14px; color: var(--mute); font-size: 14px; }
 .mirror ol { display: grid; gap: 18px; }
 .mirror li > div { display: grid; gap: 6px; justify-items: start; }

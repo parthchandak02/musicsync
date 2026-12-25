@@ -5,12 +5,12 @@
 {% if screen != 'welcome' %}<ol class="bars" aria-label="Setup progress">{% for b in bars %}<li class="{{ 'now' if b.now }}"{% if b.now %} aria-current="step"{% endif %}><progress max="{{ b.of }}" value="{{ b.done }}" aria-hidden="true"></progress><span>{{ b.name }}{% if b.done == b.of %}<span class="sr">, done</span>{{ icon('check') }}{% elif b.now and b.of > 2 %} <small>{{ b.step }} of {{ b.of }}</small>{% endif %}</span></li>{% endfor %}</ol>{% endif %}
 {% endblock %}
 {% macro next(to, words, cls='') %}<form method="post" action="/setup/go"><input type="hidden" name="to" value="{{ to }}"><button class="btn {{ cls }}" data-next>{{ words }}{{ icon('arrow') }}</button></form>{% endmacro %}
-{% macro keys(action, id_hint, button) %}
+{% macro keys(action, id_hint, button, later=false) %}
 <form method="post" action="{{ action }}" class="form" data-keys>
 <label>Client ID<input name="client_id" value="{{ typed }}" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="{{ id_hint }}"></label>
 <label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
 <p class="note bad" role="alert" data-error {% if not msg %}hidden{% endif %}><span>{{ msg }}</span><small class="raw">{{ detail }}</small></p>
-<button class="btn main">{{ icon('key') }}{{ button }}</button></form>{% endmacro %}
+<button class="btn{{ '' if later else ' main' }}"{% if later %} data-next{% endif %}>{{ icon('key') }}{{ button }}</button></form>{% endmacro %}
 {% macro alert() %}{% if msg %}<p class="note bad" role="alert">{{ msg }}</p>{% endif %}{% endmacro %}
 
 {% block main %}
@@ -37,8 +37,8 @@
 {{ field('Agree to the terms, then', press='Save') }}</ol></div>
 
 {% elif screen == 'spotify-keys' %}
-<div class="task">{% if st.spotify_app and not st.spotify and not typed and not msg %}<h1>Sign in to Spotify</h1>
-<p class="sub">Your keys work. Press Agree on Spotify’s page and you’ll come back here.</p>
+<div class="task">{% if st.spotify_app and not st.spotify and not typed %}<h1>Sign in to Spotify</h1>
+{{ alert() }}<p class="sub">Your keys work. Press Agree on Spotify’s page and you’ll come back here.</p>
 <div class="actions"><a class="btn main" href="/auth/spotify">{{ icon('arrow') }}Sign in to Spotify</a></div>
 <details class="alt"><summary class="btn small">{{ icon('key') }}Use other keys</summary>{{ keys('/setup/spotify-app', '32 letters and numbers', 'Check and sign in') }}</details>
 {% else %}<h1>Paste its keys</h1>
@@ -79,7 +79,7 @@
 <div class="task"><h1>Create its keys</h1>
 <p class="sub">Google shows the secret only once, so paste both here before closing its window.</p>
 <div class="actions">{{ ext('https://console.cloud.google.com/auth/clients/create', 'Open Google') }}</div>
-{{ keys('/setup/ytm-app', '….apps.googleusercontent.com', 'Check keys') }}</div>
+{{ keys('/setup/ytm-app', '….apps.googleusercontent.com', 'Check keys', not typed) }}</div>
 <div class="mirror"><p>Google Auth Platform › Create client</p><ol>
 {{ field('Application type', 'TVs and Limited Input devices', 'Other types are refused') }}{{ field('Name', 'Music sync') }}
 {{ field('Then', press='Create') }}{{ field('In the box that opens', note='Copy the Client ID and the Client secret') }}</ol></div>

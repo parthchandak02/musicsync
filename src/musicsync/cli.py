@@ -5,13 +5,15 @@ import argparse
 import sys
 
 
-def _ready(port: int) -> None:
+def _ready(port: int) -> bool:
     """Start with nothing configured: the address is this computer, and the password is made up once and
-    kept in the data folder. Both are read by config.py, which is imported after this."""
+    kept in the data folder. Both are read by config.py, which is imported after this. True when the
+    address was not chosen: someone is trying it on their own computer."""
     import os
     import secrets
     os.environ.setdefault("MUSICSYNC_BASE_URL", "")
-    if not os.environ["MUSICSYNC_BASE_URL"].strip():
+    local = not os.environ["MUSICSYNC_BASE_URL"].strip()
+    if local:
         os.environ["MUSICSYNC_BASE_URL"] = f"http://127.0.0.1:{port}"
     url = os.environ["MUSICSYNC_BASE_URL"].strip()
     note = ""
@@ -29,7 +31,19 @@ def _ready(port: int) -> None:
         else:
             note = f"  Password  in {path}\n"
         os.environ["MUSICSYNC_PASSWORD"] = word
-    print(f"\n  Music sync\n  Open      {url}\n{note}", flush=True)
+    print(f"\n  Music sync\n  Open      {url}\n{note}  It syncs while this runs. Ctrl+C stops it.\n", flush=True)
+    return local
+
+
+def _open_browser(url: str) -> None:
+    """Once the server is up. Only on a computer with a screen."""
+    import os
+    import threading
+    import webbrowser
+    if sys.platform == "darwin" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        t = threading.Timer(1.5, webbrowser.open, [url])
+        t.daemon = True
+        t.start()
 
 
 def main(argv=None) -> int:
@@ -51,8 +65,12 @@ def main(argv=None) -> int:
 
     if a.cmd == "serve":
         import uvicorn
-        _ready(a.port)
-        uvicorn.run("musicsync.web:app", host=a.host, port=a.port, proxy_headers=True, forwarded_allow_ips="*")
+        by_hand = _ready(a.port) and sys.stdout.isatty()
+        if by_hand:
+            _open_browser(f"http://127.0.0.1:{a.port}")
+        # in a terminal the password stays in view; as a service every request is logged
+        uvicorn.run("musicsync.web:app", host=a.host, port=a.port, proxy_headers=True, forwarded_allow_ips="*",
+                    log_level="warning" if by_hand else "info")
         return 0
     from . import jobs, sync
     if a.cmd == "sync":

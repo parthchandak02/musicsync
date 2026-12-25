@@ -15,7 +15,7 @@ document.addEventListener("click", async (e) => {
   const too = e.target.closest("[data-copy-too]");
   if (too) copyText(too.dataset.copyToo);
   // back from the other site, the next thing to do is Next: it takes over as the main button
-  const open = e.target.closest("[data-open]"), next = open && open.parentElement.querySelector("[data-next]");
+  const open = e.target.closest("[data-open]"), next = open && open.closest(".task")?.querySelector("[data-next]");
   if (next) setTimeout(() => { open.classList.remove("main"); next.classList.add("main"); }, 400);
   const b = e.target.closest("[data-copy]");
   if (!b) return;
@@ -25,6 +25,9 @@ document.addEventListener("click", async (e) => {
   clearTimeout(b.timer);
   b.timer = setTimeout(() => { label.textContent = label.dataset.was; }, 1600);
 });
+
+// Moving on before a page change has faded in is fine, not an error.
+for (const ev of ["pagereveal", "pageswap"]) addEventListener(ev, (e) => { for (const p of ["ready", "finished"]) e.viewTransition?.[p].catch(() => {}); });
 
 // A picture that fails to load is dropped, so the letter underneath shows.
 const dropBroken = (img) => { if (img.closest(".art, .glow")) img.remove(); };
