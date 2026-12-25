@@ -1153,3 +1153,15 @@ def test_review_one_card_for_a_song_liked_twice(app):
     c.post("/review", data={"from_service": "spotify", "source_id": "a1", "also": ["a2"], "choice": "v1"})
     with m.db.db() as con:
         assert {r[0] for r in con.execute("SELECT status FROM track_matches WHERE source_id IN ('a1','a2')")} == {"ok"}
+
+
+def test_review_says_when_the_only_option_is_a_fan_upload(app):
+    c, m = app
+    with m.db.db() as con:
+        m.db.upsert_track(con, "spotify", {"id": "f1", "title": "Night Changes", "artists": ["One Direction"], "duration_ms": 226000})
+        cands = [{"id": "fv", "title": "One Direction - Night Changes (Lyrics)", "artists": ["Lyrics Corner"], "duration_ms": 227000,
+                  "extra": {"video_type": "MUSIC_VIDEO_TYPE_UGC"}, "score": 0.9}]
+        con.execute("INSERT INTO track_matches VALUES (?,?,?,?,?,?,?,?,?)",
+                    ("f1", "fv", 0.9, "search", "review", "spotify", "f1", json.dumps(cands), time.time()))
+    html = c.get("/library/check").text
+    assert "Fan upload" in html and "Is this it on YouTube Music?" in html and "No, skip it" in html and "Closest" not in html

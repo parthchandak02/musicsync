@@ -274,7 +274,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
 .rv-ask { display: flex; align-items: center; gap: 8px; margin: 20px 0 4px; font-weight: 600; }
 
 .picks > li { cursor: pointer; }   /* the whole row picks it (app.js) */
-.picks .tag { align-self: flex-start; margin-top: 4px; }
+.picks .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .gap { white-space: nowrap; }
 
 /* ---------- stats ---------- */

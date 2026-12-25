@@ -73,6 +73,14 @@ with db.db() as con:
         db.upsert_track(con, "spotify", {"id": sid, "title": title, "artists": [who], "duration_ms": 290000 if sid == "r2" else 238000, "extra": {"image": cover(img)}})
         con.execute("INSERT INTO track_matches VALUES (?,?,.6,'search','review','spotify',?,?,?)", (sid, f"{sid}0", sid,
             json.dumps([{"id": f"{sid}{k}", "title": t, "artists": [who], "duration_ms": d, "score": .6} for k, (t, d) in enumerate(options)]), now - 60))
+    # fan uploads: nothing official passed, so a person decides (one on its own, one beside another upload)
+    for sid, title, who, img, ms, options in [
+            ("r4", "Night Changes", "One Direction", 3, 226000, [("One Direction - Night Changes (Lyrics)", "Lyrics Corner", 227000)]),
+            ("r5", "Tum Se Hi", "Mohit Chauhan", 8, 323000, [("Tum Se Hi", "Mohit Chauhan", 323000), ("Tum Se Hi (Live)", "Mohit Chauhan", 351000)])]:
+        db.upsert_track(con, "spotify", {"id": sid, "title": title, "artists": [who], "duration_ms": ms, "extra": {"image": cover(img)}})
+        con.execute("INSERT INTO track_matches VALUES (?,?,.9,'search','review','spotify',?,?,?)", (sid, f"{sid}0", sid,
+            json.dumps([{"id": f"{sid}{k}", "title": t, "artists": [by], "duration_ms": d, "score": .9,
+                         "extra": {"video_type": "MUSIC_VIDEO_TYPE_UGC"}} for k, (t, by, d) in enumerate(options)]), now + 1))
     con.execute("INSERT INTO playlist_links VALUES ('p1','y1','Road trip',1,?)", (now,))
     con.execute("INSERT INTO playlist_links VALUES ('p2','y2','Wedding sangeet mix with a long name',0,?)", (now,))
     con.execute("INSERT INTO playlist_links VALUES ('p3','y3','Sunday morning',1,?)", (now,))

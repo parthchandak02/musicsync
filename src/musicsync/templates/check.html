@@ -9,12 +9,12 @@
 <span class="grow"><small><span class="svc {{ src_svc }}"></span>{{ 'Spotify' if src_svc == 'sp' else 'YouTube Music' }}</small><h2>{{ r.src.title }}</h2><small>{{ r.src.artists|join(', ') }}{% if r.src.duration_ms %} · {{ r.src.duration_ms|clock }}{% endif %}</small></span></div>
 <form method="post" action="/review" data-choose>
 <input type="hidden" name="from_service" value="{{ r.m.from_service }}"><input type="hidden" name="source_id" value="{{ r.m.source_id }}">{% for a in r.also %}<input type="hidden" name="also" value="{{ a }}">{% endfor %}
-<p class="rv-ask"><span class="svc {{ 'yt' if to == 'ytm' else 'sp' }}"></span>Which one on {{ 'YouTube Music' if to == 'ytm' else 'Spotify' }}?</p>
+<p class="rv-ask"><span class="svc {{ 'yt' if to == 'ytm' else 'sp' }}"></span>{{ 'Is this it' if r.cands|length == 1 else 'Which one' }} on {{ 'YouTube Music' if to == 'ytm' else 'Spotify' }}?</p>
 <ul class="rows picks">
-{% for c in r.cands %}<li>{{ art(c.extra|cover or track_image(to, c.id), c.title) }}<span class="grow"><b>{{ c.title }}</b><small>{{ c.artists|join(', ') }}{% if c.duration_ms %} · {{ c.duration_ms|clock }}{% set gap = ((c.duration_ms - r.src.duration_ms) / 1000)|round|int if r.src.duration_ms else 0 %}{% if gap|abs > 2 %} <span class="gap">({{ (gap|abs * 1000)|clock }} {{ 'longer' if gap > 0 else 'shorter' }})</span>{% endif %}{% endif %}</small>{% if loop.first and r.cands|length > 1 %}<span class="tag ok">Closest</span>{% endif %}</span>
+{% for c in r.cands %}<li>{{ art(c.extra|cover or track_image(to, c.id), c.title) }}<span class="grow"><b>{{ c.title }}</b><small>{{ c.artists|join(', ') }}{% if c.duration_ms %} · {{ c.duration_ms|clock }}{% set gap = ((c.duration_ms - r.src.duration_ms) / 1000)|round|int if r.src.duration_ms else 0 %}{% if gap|abs > 2 %} <span class="gap">({{ (gap|abs * 1000)|clock }} {{ 'longer' if gap > 0 else 'shorter' }})</span>{% endif %}{% endif %}</small>{% set fan = (c.extra or {}).get('video_type') == 'MUSIC_VIDEO_TYPE_UGC' %}{% if fan or (loop.first and r.cands|length > 1) %}<span class="tags">{% if loop.first and r.cands|length > 1 %}<span class="tag ok">Closest</span>{% endif %}{% if fan %}<span class="tag">Fan upload</span>{% endif %}</span>{% endif %}</span>
 <button class="btn" name="choice" value="{{ c.id }}">{{ icon('check') }}Use<span class="sr"> {{ c.title }}</span></button></li>{% endfor %}
 </ul>
-<button class="btn small" name="choice" value="">{{ icon('x') }}None of these</button>
+<button class="btn small" name="choice" value="">{{ icon('x') }}{{ 'No, skip it' if r.cands|length == 1 else 'None of these' }}</button>
 </form></section>
 {% endfor %}
 </div>
