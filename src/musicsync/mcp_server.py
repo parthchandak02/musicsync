@@ -1,7 +1,8 @@
 """The Claude connector: Music sync's tools over MCP (Streamable HTTP at /mcp, OAuth in oauth.py).
 
 Thin wrappers over spotify.py, ytm.py, matching.py, sync.py and the database. Rules they keep:
-- Reads come from the database (as of the last sync) where they can, so they cost no quota.
+- Reads come from the database, topped up by a cheap live look (fresh.py: newest liked songs, playlist
+  lists, recent plays; kept 5 minutes, never a search). Every list answer says what it is as of.
 - Every write waits for no sync (the same lock the daily sync takes) and is logged as a run of
   kind 'mcp' with its actions. Likes and removals are written to the likes / kept_out tables, so
   the daily sync treats them as your own changes: an unlike or a removal is never undone by it.
@@ -22,7 +23,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
-from . import config, db, jobs, matching, relay, spotify, sync, ytm
+from . import config, db, fresh, jobs, matching, relay, spotify, sync, ytm
 from .spotify import RateLimited, Spotify, SpotifyError
 from .ytm import QuotaOut, YTMError
 
@@ -37,7 +38,8 @@ playlists, daily) and keeps their listening stats.
   small daily quota (about 575); YouTube Music searches are free through the person's Mac, else they cost
   100 of 9,000 daily units. Stop when a result says a quota is used up.
 - Track ids: Spotify track ids and YouTube video ids. Playlist pairs: see list_playlist_pairs.
-- Lists from the database are as of the last sync (see sync_status)."""
+- Liked songs, playlists and plays are checked live (kept 5 minutes); each answer's as_of says when, and
+  songs marked new_since_sync were liked after the last sync."""
 
 server = MCPServer(name="musicsync", title="Music sync", instructions=INSTRUCTIONS, website_url=config.BASE_URL,
                    version="0.2.0")
@@ -302,6 +304,20 @@ def _ok(con, **out) -> dict:
     return {"ok": True, **out, "quota": quota(con)}
 
 
+def _last_sync(con) -> str:
+    r = con.execute("SELECT finished FROM sync_runs WHERE kind='sync' AND dry_run=0 AND status='ok' "
+                    "ORDER BY id DESC LIMIT 1").fetchone()
+    return f"the last sync, {_when(r['finished'])}" if r and r["finished"] else "the last sync"
+
+
+def _live(at) -> str:
+    return f"checked live {_when(at)}"
+
+
+def _why_not_live(con, service) -> str:
+    return f" (not checked live: {fresh.why.get(service) or 'the live check did not answer'})"
+
+
 # --- cross-service ------------------------------------------------------------------------------
 @tool(READ, "Search music")
 def search_music(query: str, service: Literal["both", "spotify", "ytm"] = "both", limit: int = 5,
@@ -561,26 +577,70 @@ def _sp(con) -> Spotify:
     return Spotify(con)
 
 
-def _playlists(con, service):
-    return [{"id": r["service_id"], "name": r["name"], "owned": bool(r["owned"]), "songs": r["track_count"],
-             "seen": _when(r["last_seen"])} for r in con.execute(
-        "SELECT * FROM playlists WHERE service=? ORDER BY owned DESC, name COLLATE NOCASE", (service,))]
+def _playlists(con, service) -> dict:
+    rows = [{"id": r["service_id"], "name": r["name"], "owned": bool(r["owned"]), "songs": r["track_count"]}
+            for r in con.execute("SELECT * FROM playlists WHERE service=?", (service,))]
+    live = fresh.playlists(con, service)
+    if live is None:
+        as_of = _last_sync(con) + _why_not_live(con, service)
+    else:
+        at, lists = live
+        was = {r["id"]: r for r in rows}
+        rows = [{**p, "owned": p["owned"] if p["owned"] is not None else was.get(p["id"], {}).get("owned", True),
+                 **({"new_since_sync": True} if p["id"] not in was else {})} for p in lists]
+        as_of = _live(at)
+    rows.sort(key=lambda r: (not r["owned"], r["name"].lower()))
+    return {"playlists": rows, "as_of": as_of}
+
+
+def _db_liked(con, service) -> list[tuple[dict, float]]:
+    return [(dict(r) | {"id": r["service_id"], "artists": json.loads(r["artists"])}, r["at"]) for r in con.execute(
+        """SELECT t.*, COALESCE(l.liked_at, l.first_seen) at FROM likes l JOIN tracks t
+           ON t.service=l.service AND t.service_id=l.track_id WHERE l.service=? AND l.removed_at IS NULL
+           ORDER BY at DESC""", (service,))]
+
+
+def _liked_now(con, service) -> dict:
+    """Liked songs newest first: the newest page read live, the rest from the last sync.
+    {items: [(song, liked_at, new)], gone: [(song, at)], total, as_of}"""
+    known = _db_liked(con, service)
+    live = fresh.liked(con, service)
+    if live is None:
+        return {"items": [(t, a, False) for t, a in known], "gone": [], "total": len(known),
+                "as_of": _last_sync(con) + _why_not_live(con, service)}
+    at, page = live
+    ids = {t["id"] for t, _ in page}
+    have = {t["id"]: a for t, a in known}
+    whole = len(page) < fresh.PAGE and service == "spotify"   # the live page is the whole list
+    dated = [a for _, a in page if a]
+    # Spotify dates every like. (YouTube's two routes list slightly different likes: no unlikes guessed there.)
+    oldest = min(dated) if service == "spotify" and dated and len(dated) == len(page) else None
+    gone, rest = [], []
+    for t, a in known:
+        if t["id"] in ids:
+            continue
+        if whole or (oldest is not None and a and a > oldest):
+            gone.append((t, a))   # newer than the live page's oldest, yet not in it: unliked since
+        else:
+            rest.append((t, a, False))
+    items = [(t, a or have.get(t["id"]), t["id"] not in have) for t, a in page] + rest
+    total = getattr(page, "total", None) or len(items)
+    return {"items": items, "gone": gone, "total": total, "as_of": _live(at)}
 
 
 def _liked(con, service, limit, offset):
-    rows = con.execute("""SELECT t.*, COALESCE(l.liked_at, l.first_seen) at FROM likes l JOIN tracks t
-                          ON t.service=l.service AND t.service_id=l.track_id WHERE l.service=? AND l.removed_at IS NULL
-                          ORDER BY at DESC LIMIT ? OFFSET ?""", (service, max(1, min(limit, 200)), max(0, offset))).fetchall()
-    total = con.execute("SELECT COUNT(*) FROM likes WHERE service=? AND removed_at IS NULL", (service,)).fetchone()[0]
-    return total, [show(service, dict(r) | {"id": r["service_id"], "artists": json.loads(r["artists"])}, liked=_when(r["at"]))
-                   for r in rows]
+    got = _liked_now(con, service)
+    rows = got["items"][max(0, offset):max(0, offset) + max(1, min(limit, 200))]
+    songs = [show(service, t, liked=_when(a) if a else "since the last sync", **({"new_since_sync": True} if new else {}))
+             for t, a, new in rows]
+    return got, songs
 
 
 @tool(READ, "Spotify playlists")
 def spotify_list_playlists() -> dict:
-    """Spotify playlists (as of the last sync; no quota)."""
+    """Spotify playlists with song counts, checked live (a request or two; kept 5 minutes)."""
     with db.db() as con:
-        return _ok(con, playlists=_playlists(con, "spotify"))
+        return _ok(con, **_playlists(con, "spotify"))
 
 
 @tool(READ, "Spotify playlist songs")
@@ -588,20 +648,22 @@ def spotify_get_playlist(playlist_id: str, limit: int = 100) -> dict:
     """The songs in a Spotify playlist, read now (falls back to the last sync's copy when Spotify's quota is out)."""
     with db.db() as con:
         try:
-            tracks, note = list(_sp(con).playlist_tracks(playlist_id)), None
+            tracks, note, as_of = list(_sp(con).playlist_tracks(playlist_id)), None, _live(time.time())
         except RateLimited:
             tracks = [t for t in (db.track(con, "spotify", i) for i in _latest(con, "spotify", playlist_id)) if t]
             note = "Spotify's quota is used up: this is the copy from the last sync."
+            as_of = _last_sync(con)
         con.commit()
-        return _ok(con, total=len(tracks), songs=[show("spotify", t) for t in tracks[:max(1, limit)]], note=note)
+        return _ok(con, total=len(tracks), songs=[show("spotify", t) for t in tracks[:max(1, limit)]], note=note, as_of=as_of)
 
 
 @tool(READ, "Spotify liked songs")
 def spotify_liked(limit: int = 50, offset: int = 0) -> dict:
-    """Spotify liked songs, newest first (as of the last sync)."""
+    """Spotify liked songs, newest first: the newest 50 checked live (kept 5 minutes), older ones from the
+    last sync. as_of says when; new_since_sync marks songs liked after the last sync."""
     with db.db() as con:
-        total, songs = _liked(con, "spotify", limit, offset)
-        return _ok(con, total=total, songs=songs)
+        got, songs = _liked(con, "spotify", limit, offset)
+        return _ok(con, total=got["total"], songs=songs, as_of=got["as_of"])
 
 
 def _sp_write(action: str, fn, ids: list[str], detail: str, after=None) -> dict:
@@ -732,9 +794,9 @@ def spotify_queue(track_id: str) -> dict:
 # --- YouTube Music ------------------------------------------------------------------------------
 @tool(READ, "YouTube Music playlists")
 def ytm_list_playlists() -> dict:
-    """YouTube Music playlists (as of the last sync; no quota)."""
+    """YouTube Music playlists with song counts, checked live through the Mac (free; kept 5 minutes)."""
     with db.db() as con:
-        return _ok(con, playlists=_playlists(con, "ytm"))
+        return _ok(con, **_playlists(con, "ytm"))
 
 
 @tool(READ, "YouTube Music playlist songs")
@@ -748,15 +810,16 @@ def ytm_get_playlist(playlist_id: str, limit: int = 100) -> dict:
         finally:
             yt.close()
         con.commit()
-        return _ok(con, total=len(items), songs=[show("ytm", t) for t in items[:max(1, limit)]])
+        return _ok(con, total=len(items), songs=[show("ytm", t) for t in items[:max(1, limit)]], as_of=_live(time.time()))
 
 
 @tool(READ, "YouTube Music liked songs")
 def ytm_liked(limit: int = 50, offset: int = 0) -> dict:
-    """YouTube Music liked songs, newest first (as of the last sync)."""
+    """YouTube Music liked songs, newest first: the newest 50 checked live through the Mac (free; kept
+    5 minutes), older ones from the last sync. as_of says when; new_since_sync marks songs liked after it."""
     with db.db() as con:
-        total, songs = _liked(con, "ytm", limit, offset)
-        return _ok(con, total=total, songs=songs)
+        got, songs = _liked(con, "ytm", limit, offset)
+        return _ok(con, total=got["total"], songs=songs, as_of=got["as_of"])
 
 
 def _yt_write(action: str, fn, ids: list[str], detail: str, after=None) -> dict:
@@ -851,8 +914,10 @@ def ytm_open_link(video_id: str | None = None, playlist_id: str | None = None) -
 # --- stats --------------------------------------------------------------------------------------
 @tool(READ, "Recently played")
 def recent_plays(limit: int = 20, service: Literal["both", "spotify", "ytm"] = "both") -> dict:
-    """Recently played songs (Spotify exact times, logged every 30 min; YouTube Music by day, if set up)."""
+    """Recently played songs: Spotify with exact times, YouTube Music by day (through the Mac). Checked
+    live when the last look is over 5 minutes old; as_of says when."""
     with db.db() as con:
+        looked = sync.refresh_plays(con)
         svcs = ("spotify", "ytm") if service == "both" else (service,)
         rows = con.execute(f"""SELECT p.played_at, p.precision, t.* FROM plays p JOIN tracks t ON t.service=p.service AND t.service_id=p.track_id
                                WHERE p.service IN ({','.join('?' * len(svcs))}) ORDER BY p.played_at DESC LIMIT ?""",
@@ -860,7 +925,14 @@ def recent_plays(limit: int = 20, service: Literal["both", "spotify", "ytm"] = "
         return _ok(con, plays=[show(r["service"], dict(r) | {"id": r["service_id"], "artists": json.loads(r["artists"])},
                                     played=_when(r["played_at"]) if r["precision"] == "exact"
                                     else datetime.fromtimestamp(r["played_at"], config.TZ).strftime("%a %-d %b"))
-                               for r in rows])
+                               for r in rows], as_of=_plays_as_of(con, looked))
+
+
+def _plays_as_of(con, looked) -> str:
+    out = _live(looked)
+    if not ytm.can_read_history(con):
+        out += " (YouTube Music history needs your Mac signed in, so it is not in this look)"
+    return out
 
 
 WINDOWS = {"week": 7, "month": 30, "short_term": 28, "medium_term": 182, "long_term": None, "all": None}
@@ -886,28 +958,66 @@ def top(kind: Literal["tracks", "artists"] = "artists",
             out = [show("spotify", t) for t in items] if kind == "tracks" else [{"name": a["name"], "genres": a.get("genres")}
                                                                                   for a in items]
             return _ok(con, source="Spotify's ranking", items=out)
+        looked = sync.refresh_plays(con)
         days = WINDOWS.get(range)
         since = time.time() - days * 86400 if days else 0
         svcs = ("spotify", "ytm") if service == "both" else (service,)
-        rows = con.execute(f"""SELECT p.service, p.track_id, t.title, t.artists, t.album, t.duration_ms, COUNT(*) n FROM plays p
+        rows = con.execute(f"""SELECT p.service, p.track_id, t.title, t.artists, t.album, t.duration_ms, t.extra, COUNT(*) n FROM plays p
                                JOIN tracks t ON t.service=p.service AND t.service_id=p.track_id
                                WHERE p.played_at > ? AND p.service IN ({','.join('?' * len(svcs))})
                                GROUP BY p.service, p.track_id""", (since, *svcs)).fetchall()
+        songs = _merge_plays(con, rows)
         if kind == "tracks":
-            rows = sorted(rows, key=lambda r: -r["n"])[:limit]
-            out = [show(r["service"], dict(r) | {"id": r["track_id"], "artists": json.loads(r["artists"])}, plays=r["n"]) for r in rows]
+            out = [show(g["service"], g["track"], plays=g["n"], by_service=g["by"]) for g in songs[:limit]]
         else:
-            counts: dict[str, int] = {}
-            for r in rows:
-                for a in json.loads(r["artists"])[:1]:
-                    counts[a] = counts.get(a, 0) + r["n"]
-            out = [{"name": a, "plays": n} for a, n in sorted(counts.items(), key=lambda x: -x[1])[:limit]]
-        return _ok(con, source="plays logged here", since=_when(since) if since else "the start", items=out)
+            counts: dict[str, list] = {}
+            for g in songs:
+                for a in g["track"]["artists"][:1]:
+                    k = matching.clean(a) or a.lower()
+                    c = counts.setdefault(k, [a, 0, {}])
+                    c[1] += g["n"]
+                    for sv, n in g["by"].items():
+                        c[2][sv] = c[2].get(sv, 0) + n
+            out = [{"name": a, "plays": n, "by_service": by} for a, n, by in sorted(counts.values(), key=lambda x: -x[1])[:limit]]
+        return _ok(con, source="plays logged here (YouTube Music counts a song once a day; a song heard on both "
+                               "services counts as one)", since=_when(since) if since else "the start", items=out,
+                   as_of=_plays_as_of(con, looked))
+
+
+def _merge_plays(con, rows) -> list[dict]:
+    """Play counts per song, one entry for a song matched across the two services (the Spotify side
+    shown when there is one). Newest-heard order is not kept: most plays first."""
+    groups: dict[str, dict] = {}
+    for r in rows:
+        t = dict(r) | {"id": r["track_id"], "artists": json.loads(r["artists"])}
+        sid = r["track_id"] if r["service"] == "spotify" else _spotify_twin(con, r["track_id"])
+        key = f"sp:{sid}" if sid else f"yt:{r['track_id']}"
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = {"service": r["service"], "track": t, "n": 0, "by": {}}
+        if r["service"] == "spotify" and g["service"] != "spotify":
+            g["service"], g["track"] = "spotify", t
+        g["n"] += r["n"]
+        g["by"][r["service"]] = g["by"].get(r["service"], 0) + r["n"]
+    if any(g["service"] == "ytm" and k.startswith("sp:") for k, g in groups.items()):
+        for k, g in groups.items():
+            if g["service"] == "ytm" and k.startswith("sp:"):
+                sp = db.track(con, "spotify", k[3:])
+                if sp:
+                    g["service"], g["track"] = "spotify", sp
+    return sorted(groups.values(), key=lambda g: -g["n"])
+
+
+def _spotify_twin(con, vid) -> str | None:
+    r = con.execute("SELECT spotify_id FROM track_matches WHERE ytm_id=? AND status='ok' AND spotify_id IS NOT NULL "
+                    "ORDER BY from_service='ytm' DESC LIMIT 1", (vid,)).fetchone()
+    return r["spotify_id"] if r else None
 
 
 @tool(READ, "Like history")
 def like_history(days: int = 30, service: Literal["both", "spotify", "ytm"] = "both") -> dict:
-    """Songs liked and unliked in the last days (by you, or added by the sync)."""
+    """Songs liked and unliked in the last days (by you, or added by the sync), with what a live look at
+    the newest liked songs found since the last sync (new_since_sync)."""
     since = time.time() - max(1, min(days, 3650)) * 86400
     with db.db() as con:
         svcs = ("spotify", "ytm") if service == "both" else (service,)
@@ -921,7 +1031,16 @@ def like_history(days: int = 30, service: Literal["both", "spotify", "ytm"] = "b
                          ORDER BY at DESC LIMIT 200""")
         removed = rows(f"""SELECT t.*, l.removed_at at, l.by_sync FROM likes l JOIN tracks t ON t.service=l.service
                            AND t.service_id=l.track_id WHERE l.removed_at > ? AND l.service IN ({q}) ORDER BY at DESC LIMIT 200""")
-        return _ok(con, liked=liked, unliked=removed)
+        as_of = {}
+        for sv in svcs:   # what the live look saw since the last sync
+            got = _liked_now(con, sv)
+            as_of[sv] = got["as_of"]
+            new = [show(sv, t, at=_when(a) if a else "since the last sync", by_sync=False, new_since_sync=True)
+                   for t, a, n in got["items"] if n and (a is None or a > since)]
+            liked = new + liked
+            removed = [show(sv, t, at="since the last sync", by_sync=False, new_since_sync=True)
+                       for t, _ in got["gone"]] + removed
+        return _ok(con, liked=liked, unliked=removed, as_of=as_of)
 
 
 @tool(READ, "Library summary")
@@ -935,7 +1054,14 @@ def library_summary() -> dict:
             "SELECT service, COUNT(*) n FROM playlists WHERE owned=1 GROUP BY service")}
         plays = {r["service"]: r["n"] for r in con.execute("SELECT service, COUNT(*) n FROM plays GROUP BY service")}
         first = con.execute("SELECT MIN(played_at) FROM plays").fetchone()[0]
-        return _ok(con, liked_songs=likes, own_playlists=lists,
+        live, as_of = {}, {}
+        for sv in ("spotify", "ytm"):
+            got = _liked_now(con, sv)
+            as_of[sv] = got["as_of"]
+            if got["as_of"].startswith("checked live"):
+                live[sv] = got["total"]
+        likes = {**likes, **live}
+        return _ok(con, liked_songs=likes, liked_as_of=as_of, own_playlists=lists,
                    paired_playlists=con.execute("SELECT COUNT(*) FROM playlist_links WHERE enabled=1").fetchone()[0],
                    matched_songs=con.execute("SELECT COUNT(*) FROM track_matches WHERE status='ok'").fetchone()[0],
                    waiting_in_review=web._review_count(con), plays_logged=plays, plays_since=_when(first),

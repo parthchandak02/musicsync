@@ -389,7 +389,7 @@ def test_plays_spotify_only_cursor_and_no_duplicates(env, fake_sp, monkeypatch):
     fake_sp.history += [sp_item("t1", "2026-12-12T10:10:00Z"), sp_item("t1", "2026-12-12T10:13:00Z")]
     env.jobs.scheduled_plays()
     assert len(plays(env, "spotify")) == 4
-    assert fake_sp.calls == [None, cur1]
+    assert fake_sp.calls == [None, None]   # always the newest 50: Spotify lists some plays late
     # API misbehaves and returns old items: cursor must not go back, nothing is doubled
     fake_sp.history = [sp_item("t2", "2026-12-12T10:05:00Z")]
     monkeypatch.setattr(FakeSpotify, "recently_played", lambda self, after_ms=None: list(fake_sp.history))
@@ -399,6 +399,29 @@ def test_plays_spotify_only_cursor_and_no_duplicates(env, fake_sp, monkeypatch):
     assert len(plays(env, "spotify")) == 4
     assert called == []  # no headers saved: YouTube history never touched
     assert last_run(env)["status"] == "ok"
+
+
+def test_plays_a_play_listed_late_is_still_logged(env, fake_sp):
+    """Dec 25: Spotify first listed a 5:43 play at 8:37, after newer ones could have moved a cursor past it."""
+    with env.db.db() as con:
+        connect_both(env.db, con, ytm=False)
+    fake_sp.history = [sp_item("t2", "2026-12-12T10:05:00Z")]
+    env.jobs.scheduled_plays()
+    fake_sp.history = [sp_item("t1", "2026-12-12T09:00:00Z"), sp_item("t2", "2026-12-12T10:05:00Z")]
+    env.jobs.scheduled_plays()
+    assert sorted(r[1] for r in plays(env, "spotify")) == ["t1", "t2"]
+
+
+def test_plays_one_look_at_a_time(env, fake_sp, monkeypatch):
+    import fcntl
+    with env.db.db() as con:
+        connect_both(env.db, con, ytm=False)
+    env.db.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with open(env.db.DATA_DIR / "plays.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert env.sync.poll_plays() is None
+        assert env.jobs.scheduled_plays() == "another look is running"
+    assert env.sync.poll_plays()
 
 
 def test_plays_empty_spotify_keeps_cursor(env, fake_sp):

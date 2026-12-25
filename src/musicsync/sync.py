@@ -614,10 +614,36 @@ def _quota_notes(run: Run, reads: int):
                          + (f" {lookups} songs still to look up." if lookups else ""))
 
 
-def poll_plays() -> int:
+def poll_plays() -> int | None:
     """Spotify recently played (exact times) + YouTube Music history (day only; needs the home
     relay signed in, or browser headers).
-    Each source is read on its own: one failing never loses the other's plays."""
+    Each source is read on its own: one failing never loses the other's plays.
+    One at a time (the timer and the Claude connector both call it); None if one is running."""
+    import fcntl
+    db.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with open(db.DATA_DIR / "plays.lock", "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return None
+        return _poll_plays()
+
+
+def refresh_plays(con, max_age=300) -> float:
+    """Log new plays now unless a look was made in the last max_age seconds. Returns when the
+    newest look was made, for "as of" in answers."""
+    last = con.execute("SELECT started FROM sync_runs WHERE kind='plays' ORDER BY id DESC LIMIT 1").fetchone()
+    if last and time.time() - last["started"] < max_age:
+        return last["started"]
+    try:
+        poll_plays()
+    except Exception:  # noqa: BLE001 - noted in the plays run; the logged plays still answer
+        pass
+    last = con.execute("SELECT started FROM sync_runs WHERE kind='plays' ORDER BY id DESC LIMIT 1").fetchone()
+    return last["started"] if last else time.time()
+
+
+def _poll_plays() -> int:
     from datetime import datetime, timedelta
 
     from . import config
@@ -628,9 +654,10 @@ def poll_plays() -> int:
         if db.get(con, "spotify_token"):
             try:
                 sp = Spotify(con)
-                after = db.get(con, "spotify_played_after")
-                newest = after or 0
-                for it in sp.recently_played(after):
+                # Always the newest 50, not "after" the newest logged: Spotify lists some plays hours
+                # late (Dec 25: a 5:43 play first showed at 8:37), and a cursor past them loses them.
+                newest = db.get(con, "spotify_played_after") or 0
+                for it in sp.recently_played(None):
                     t = norm(it["track"])
                     db.upsert_track(con, "spotify", t)
                     ts = datetime.fromisoformat(it["played_at"].replace("Z", "+00:00")).timestamp()

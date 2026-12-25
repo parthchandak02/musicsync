@@ -311,8 +311,13 @@ def find(con, from_service: str, src: dict, sp, ytm):
     full = _flat(src["title"])   # ties: the same label ("Radio Edit") first, then YouTube Music's own song
     scored.sort(key=lambda x: (-x[1], -SequenceMatcher(None, full, _flat(x[0]["title"])).ratio(), -_official(x[0])))
     scored = [x for x in scored if x[1] >= REVIEW]   # other songs are never offered
-    if scored and scored[0][1] >= AUTO:
-        best, conf = scored[0]
+    auto = [x for x in scored if x[1] >= AUTO]
+    if auto:
+        # an official song or video that passes beats a closer-scoring upload by anyone
+        best, conf = next((x for x in auto if _official(x[0])), auto[0])
+        if _fan_upload(best):   # nothing official passes: a person decides (Dec 24: fan "lyrics" uploads)
+            save(con, from_service, src["id"], best, conf, "review", scored)
+            return None, "review"
         save(con, from_service, src["id"], best, conf, "ok", scored)
         return best["id"], "ok"
     if scored and scored[0][1] >= REVIEW:
@@ -325,7 +330,13 @@ def find(con, from_service: str, src: dict, sp, ytm):
 def _official(t: dict) -> int:
     """YouTube Music's own song beats the artist's music video, which beats anyone's upload."""
     kind = (t.get("extra") or {}).get("video_type") if isinstance(t.get("extra"), dict) else None
-    return {"MUSIC_VIDEO_TYPE_ATV": 2, "MUSIC_VIDEO_TYPE_OMV": 1}.get(kind, 0)
+    # "song" is the official API's word for a label's upload ("Provided to YouTube by")
+    return {"MUSIC_VIDEO_TYPE_ATV": 2, "song": 2, "MUSIC_VIDEO_TYPE_OMV": 1}.get(kind, 0)
+
+
+def _fan_upload(t: dict) -> bool:
+    """Someone's own upload of a song (YouTube Music says UGC): fan lyric videos, re-uploads."""
+    return isinstance(t.get("extra"), dict) and t["extra"].get("video_type") == "MUSIC_VIDEO_TYPE_UGC"
 
 
 def _passes(src, cands, floor) -> bool:
