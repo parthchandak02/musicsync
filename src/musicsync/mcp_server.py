@@ -110,7 +110,9 @@ def tool(annotations: ToolAnnotations, title: str):
 
 def mac_ok(con) -> bool:
     r = db.get(con, "ytm_relay") or {}
-    return relay.configured() and bool(r.get("online")) and r.get("signin") == "signed_in"
+    # the relay's own check lags a sign-out by up to 30 minutes; a live look that just met one counts
+    return (relay.configured() and bool(r.get("online")) and r.get("signin") == "signed_in"
+            and "signed out" not in fresh.why.get("mac", ""))
 
 
 def quota(con) -> dict:
@@ -594,8 +596,9 @@ def _playlists(con, service) -> dict:
 
 
 def _db_liked(con, service) -> list[tuple[dict, float]]:
-    return [(dict(r) | {"id": r["service_id"], "artists": json.loads(r["artists"])}, r["at"]) for r in con.execute(
-        """SELECT t.*, COALESCE(l.liked_at, l.first_seen) at FROM likes l JOIN tracks t
+    """(song, liked or first seen, liked as the service said or None)"""
+    return [(dict(r) | {"id": r["service_id"], "artists": json.loads(r["artists"])}, r["at"], r["said"]) for r in con.execute(
+        """SELECT t.*, COALESCE(l.liked_at, l.first_seen) at, l.liked_at said FROM likes l JOIN tracks t
            ON t.service=l.service AND t.service_id=l.track_id WHERE l.service=? AND l.removed_at IS NULL
            ORDER BY at DESC""", (service,))]
 
@@ -606,25 +609,29 @@ def _liked_now(con, service) -> dict:
     known = _db_liked(con, service)
     live = fresh.liked(con, service)
     if live is None:
-        return {"items": [(t, a, False) for t, a in known], "gone": [], "total": len(known),
+        return {"items": [(t, a, False) for t, a, _ in known], "gone": [], "total": len(known),
                 "as_of": _last_sync(con) + _why_not_live(con, service)}
     at, page = live
     ids = {t["id"] for t, _ in page}
-    have = {t["id"]: a for t, a in known}
+    have = {t["id"]: a for t, a, _ in known}
     whole = len(page) < fresh.PAGE and service == "spotify"   # the live page is the whole list
     dated = [a for _, a in page if a]
     # Spotify dates every like. (YouTube's two routes list slightly different likes: no unlikes guessed there.)
     oldest = min(dated) if service == "spotify" and dated and len(dated) == len(page) else None
     gone, rest = [], []
-    for t, a in known:
+    for t, a, said in known:
         if t["id"] in ids:
             continue
-        if whole or (oldest is not None and a and a > oldest):
+        # only a date Spotify gave counts: a song first seen lately may have been liked long ago
+        if whole or (oldest is not None and said and said > oldest):
             gone.append((t, a))   # newer than the live page's oldest, yet not in it: unliked since
         else:
             rest.append((t, a, False))
     items = [(t, a or have.get(t["id"]), t["id"] not in have) for t, a in page] + rest
-    total = getattr(page, "total", None) or len(items)
+    if dated and len(dated) == len(page):   # the official YouTube route dates its page too: newest first by date
+        items.sort(key=lambda x: -(x[1] or 0))
+    # YouTube's official count leaves out songs only the Mac's route lists: count what is shown
+    total = (getattr(page, "total", None) if service == "spotify" else None) or len(items)
     return {"items": items, "gone": gone, "total": total, "as_of": _live(at)}
 
 
@@ -1085,7 +1092,8 @@ def sync_status() -> dict:
         return _ok(con, running=web.progress(con), last_runs=runs,
                    waiting=[f"{w['text']} ({w['sub']})" for w in web.waiting(con)],
                    next_daily_sync=_when(jobs.next_sync_at(datetime.now(config.TZ)).timestamp()),
-                   mac_relay={"online": rl.get("online"), "signin": rl.get("signin"), "checked": _when(rl.get("at"))}
+                   mac_relay={"online": rl.get("online"), "signin": rl.get("signin"), "checked": _when(rl.get("at")),
+                              **({"live_look": fresh.why["mac"]} if fresh.why.get("mac") else {})}
                    if relay.configured() else "not set up",
                    connected={"spotify": bool(db.get(con, "spotify_token")), "ytm": bool(db.get(con, "ytm_auth"))},
                    review=web._review_count(con))

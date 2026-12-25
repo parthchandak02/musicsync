@@ -99,8 +99,10 @@ def _yt_liked(con):
             c = ytm.headers_client(con)
             j = c.get_liked_songs(limit=PAGE) or {}
             songs = [(n, None) for n in (ytm.norm(t) for t in (j.get("tracks") or [])[:PAGE]) if n]
+            why.pop("mac", None)
             return _with_total(songs, j.get("trackCount"))
-        except Exception:  # noqa: BLE001 - the official API answers instead, if it can
+        except Exception as e:  # noqa: BLE001 - the official API answers instead, if it can
+            why["mac"] = _say(e)
             if not _official_ok(con):
                 raise
     elif not _official_ok(con):
@@ -156,8 +158,11 @@ def _sp_lists(con):
 def _yt_lists(con):
     if _mac(con):
         try:
-            return _yt_lists_mac(con)
-        except Exception:  # noqa: BLE001
+            out = _yt_lists_mac(con)
+            why.pop("mac", None)
+            return out
+        except Exception as e:  # noqa: BLE001
+            why["mac"] = _say(e)
             if not _official_ok(con):
                 raise
     elif not _official_ok(con):
