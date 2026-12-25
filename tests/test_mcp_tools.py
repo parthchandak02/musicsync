@@ -321,3 +321,14 @@ def test_ytm_official_page_merges_by_date(m, monkeypatch):
     monkeypatch.setattr(fresh, "liked", lambda con, service: (now, live) if service == "ytm" else None)
     r = m.ytm_liked()
     assert [x["id"] for x in r["songs"]] == ["v1", "v2"] and r["total"] == 2
+
+
+def test_like_history_counts_everything_and_lists_the_newest(m):
+    from musicsync import db
+    now = time.time()
+    with db.db() as con:
+        for i in range(60):
+            db.upsert_track(con, "ytm", T(f"y{i}", f"Song {i}", "B"))
+            con.execute("INSERT INTO likes (service, track_id, first_seen, by_sync) VALUES ('ytm',?,?,1)", (f"y{i}", now - i))
+    h = m.like_history(days=2, service="ytm", limit=10)
+    assert h["counts"]["liked"] == {"ytm_by_sync": 60, "ytm_by_you": 1} and len(h["liked"]) == 10

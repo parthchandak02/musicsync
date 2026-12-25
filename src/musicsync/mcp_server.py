@@ -1022,9 +1022,10 @@ def _spotify_twin(con, vid) -> str | None:
 
 
 @tool(READ, "Like history")
-def like_history(days: int = 30, service: Literal["both", "spotify", "ytm"] = "both") -> dict:
-    """Songs liked and unliked in the last days (by you, or added by the sync), with what a live look at
-    the newest liked songs found since the last sync (new_since_sync)."""
+def like_history(days: int = 30, service: Literal["both", "spotify", "ytm"] = "both", limit: int = 50) -> dict:
+    """Songs liked and unliked in the last days (by you, or added by the sync), newest first, with what a
+    live look at the newest liked songs found since the last sync (new_since_sync). counts covers every
+    song in the period; the lists show the newest limit (at most 500)."""
     since = time.time() - max(1, min(days, 3650)) * 86400
     with db.db() as con:
         svcs = ("spotify", "ytm") if service == "both" else (service,)
@@ -1035,9 +1036,9 @@ def like_history(days: int = 30, service: Literal["both", "spotify", "ytm"] = "b
                     for r in con.execute(sql, (since, *svcs)).fetchall()]
         liked = rows(f"""SELECT t.*, COALESCE(l.liked_at, l.first_seen) at, l.by_sync FROM likes l JOIN tracks t ON t.service=l.service
                          AND t.service_id=l.track_id WHERE COALESCE(l.liked_at, l.first_seen) > ? AND l.service IN ({q})
-                         ORDER BY at DESC LIMIT 200""")
+                         ORDER BY at DESC""")
         removed = rows(f"""SELECT t.*, l.removed_at at, l.by_sync FROM likes l JOIN tracks t ON t.service=l.service
-                           AND t.service_id=l.track_id WHERE l.removed_at > ? AND l.service IN ({q}) ORDER BY at DESC LIMIT 200""")
+                           AND t.service_id=l.track_id WHERE l.removed_at > ? AND l.service IN ({q}) ORDER BY at DESC""")
         as_of = {}
         for sv in svcs:   # what the live look saw since the last sync
             got = _liked_now(con, sv)
@@ -1047,7 +1048,15 @@ def like_history(days: int = 30, service: Literal["both", "spotify", "ytm"] = "b
             liked = new + liked
             removed = [show(sv, t, at="since the last sync", by_sync=False, new_since_sync=True)
                        for t, _ in got["gone"]] + removed
-        return _ok(con, liked=liked, unliked=removed, as_of=as_of)
+        def count(xs):
+            out = {}
+            for x in xs:
+                k = f"{x['service']}_{'by_sync' if x['by_sync'] else 'by_you'}"
+                out[k] = out.get(k, 0) + 1
+            return out
+        n = max(1, min(limit, 500))
+        return _ok(con, counts={"liked": count(liked), "unliked": count(removed)}, liked=liked[:n], unliked=removed[:n],
+                   as_of=as_of)
 
 
 @tool(READ, "Library summary")
