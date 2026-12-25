@@ -946,6 +946,9 @@ def test_public_paths(make):
     c, m = make(auth="password", password=PW)
     assert c.get("/login").status_code == 200
     assert c.get("/static/app.css").status_code == 200
+    icon = c.get("/apple-touch-icon.png")   # the home-screen icon, fetched without a sign-in
+    assert icon.status_code == 200 and icon.headers["content-type"] == "image/png"
+    assert "/apple-touch-icon.png" in c.get("/login").text
     r = c.get("/api/health")
     j = r.json()
     assert r.status_code == 200 and j["ok"] is True and j["last_sync"] is None

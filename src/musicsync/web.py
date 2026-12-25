@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -90,7 +90,7 @@ def back_with(msg: str, to="/setup"):
 # --- sign-in --------------------------------------------------------------------------------------
 COOKIE = "musicsync_session"
 MAX_AGE = 30 * 24 * 3600
-PUBLIC = ("/static/", "/login", "/api/health")
+PUBLIC = ("/static/", "/login", "/api/health", "/apple-touch-icon.png")
 # The connector's own endpoints: /mcp checks its bearer token, the OAuth ones are called by Claude's
 # servers (no cookie, another Origin). /oauth/authorize signs the person in itself.
 CONNECTOR = ("/.well-known/", "/oauth/token", "/oauth/register", "/oauth/revoke")
@@ -747,6 +747,12 @@ def disconnect(service: str = Form(...)):
             for k in ("ytm_app", "ytm_auth", "ytm_pending", "ytm_check"):
                 db.delete(con, k)
     return RedirectResponse("/setup", status_code=303)
+
+
+@app.get("/apple-touch-icon.png")
+def touch_icon():
+    """iPhones want a PNG for the home screen, and look here even from a page without the link tag."""
+    return FileResponse(HERE / "static" / "apple-touch-icon.png", headers={"cache-control": "public, max-age=86400"})
 
 
 @app.get("/api/health")
