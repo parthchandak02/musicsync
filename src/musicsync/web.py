@@ -17,9 +17,10 @@ from urllib.parse import quote
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from . import config, db, jobs, matching, oauth, relay, spotify, stats, sync, ytm
+from . import config, db, guide, jobs, matching, oauth, relay, spotify, stats, sync, ytm
 
 HERE = Path(__file__).parent
 TZ = config.TZ
@@ -73,17 +74,18 @@ def ago(ts):
 
 
 env.filters["ago"] = ago
+env.filters["plain"] = guide.plain
 env.filters["duration"] = stats.length
 env.filters["n"] = lambda n, word: (f"{n:,}" if isinstance(n, int) else f"{n}") + f" {word}" + ("" if n == 1 else "s")
 env.filters["fromjson"] = lambda s: json.loads(s) if s else {}
-env.globals.update(BASE_URL=config.BASE_URL, AUTH=config.AUTH, sync_at=config.sync_time_label)
+env.globals.update(RELAY=relay.configured(), BASE_URL=config.BASE_URL, AUTH=config.AUTH, sync_at=config.sync_time_label)
 
 
 def page(name, **ctx):
     return HTMLResponse(env.get_template(name).render(**ctx))
 
 
-def back_with(msg: str, to="/setup"):
+def back_with(msg: str, to="/settings"):
     return RedirectResponse(f"{to}?msg={quote(msg[:200])}", status_code=303)
 
 
@@ -148,6 +150,9 @@ def logout():
 @app.middleware("http")
 async def guard(request: Request, call_next):
     path = request.url.path
+    # http://localhost is this same app, but the sign-in cookie and Spotify's return address belong to 127.0.0.1
+    if request.method == "GET" and request.url.hostname == "localhost" and config.BASE_URL == f"http://127.0.0.1:{request.url.port or 80}":
+        return RedirectResponse(config.BASE_URL + path + (f"?{request.url.query}" if request.url.query else ""), status_code=307)
     if config.MCP and (path == "/mcp" or path.startswith(CONNECTOR)):
         resp = await call_next(request)
         resp.headers.setdefault("x-content-type-options", "nosniff")
@@ -183,8 +188,11 @@ def running() -> bool:
         return bool(r)
 
 
+AFTER_SYNC = ("/", "/library", "/setup/first-sync", "/setup/done")   # pages with a sync button
+
+
 @app.post("/sync")
-def start_sync(dry: str = Form("1")):
+def start_sync(dry: str = Form("1"), next: str = Form("/")):
     with db.db() as con:
         if not all(jobs.connected(con)):
             return back_with("Connect Spotify and YouTube Music first.")
@@ -196,7 +204,7 @@ def start_sync(dry: str = Form("1")):
                 pass
         threading.Thread(target=go, daemon=True).start()
         time.sleep(0.5)
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse(next if next in AFTER_SYNC else "/", status_code=303)
 
 
 # --- pages ------------------------------------------------------------------------------------
@@ -268,21 +276,37 @@ def api_progress():
 
 
 @app.get("/", response_class=HTMLResponse)
-def home():
+def home(msg: str = ""):
     with db.db() as con:
         st = status(con)
-        runs = [dict(r) for r in con.execute("SELECT * FROM sync_runs WHERE kind='sync' ORDER BY id DESC LIMIT 8")]
-        review = _review_count(con)
+        runs = [dict(r) for r in con.execute("SELECT * FROM sync_runs WHERE kind='sync' ORDER BY id DESC LIMIT 12")]
+        if not runs and not st["spotify_app"] and not st["spotify"] and not st["ytm_app"] and not st["ytm"]:
+            return RedirectResponse("/setup", status_code=303)   # nothing here yet: straight to setup
         likes = {r["service"]: r["n"] for r in con.execute(
             "SELECT service, COUNT(*) n FROM likes WHERE removed_at IS NULL GROUP BY service")}
         links = con.execute("SELECT COUNT(*) FROM playlist_links WHERE enabled=1").fetchone()[0]
-        real_runs = con.execute("SELECT COUNT(*) FROM sync_runs WHERE kind='sync' AND dry_run=0 AND status='ok'").fetchone()[0]
-    with db.db() as con:
-        wait = waiting(con)
-        prog = progress(con)
-        mac = relay_ok(con)
-    return page("home.html", st=st, runs=runs, review=review, likes=likes, links=links, wait=wait,
-                is_running=bool(prog), prog=prog, mac=mac, first=real_runs == 0, nav="home")
+        last = con.execute("SELECT MAX(finished) FROM sync_runs WHERE kind='sync' AND dry_run=0 AND status='ok'").fetchone()[0]
+        wait, prog, mac = waiting(con), progress(con), relay_ok(con)
+        top = (db.get(con, "top_medium_term") or {}).get("artists", [])[:6]   # what Stats last read; never asked from here
+        newest = newest_likes(con, 12)
+    real = next((r for r in runs if not r["dry_run"] and r["status"] != "running"), None)
+    connected = bool(st["spotify"]) and st["ytm_ok"]
+    state = ("running" if prog else "connect" if not connected else "first" if not last and not (real and real["status"] == "error")
+             else "failed" if real and real["status"] == "error" else "waiting" if wait else "ok")
+    return page("home.html", st=st, runs=runs, likes=likes, links=links, wait=wait, is_running=bool(prog), prog=prog, mac=mac,
+                first=not last, last=last, state=state, failed=real, connected=connected, top=top, newest=newest, msg=msg, nav="home")
+
+
+def newest_likes(con, n: int) -> list[dict]:
+    """The songs liked last on either service, each song once."""
+    out: dict[tuple, dict] = {}
+    for r in con.execute("""SELECT t.title, t.artists, t.extra FROM likes l JOIN tracks t ON t.service=l.service AND t.service_id=l.track_id
+                            WHERE l.removed_at IS NULL ORDER BY COALESCE(l.liked_at, l.first_seen) DESC, l.rowid DESC LIMIT ?""", (n * 4,)):
+        artists = stats._credits(stats._json(r["artists"], []))
+        key = (matching.clean(r["title"]), (artists or [""])[0].casefold())
+        if key not in out:
+            out[key] = {"title": r["title"], "artists": artists, "image": cover(r["extra"])}
+    return list(out.values())[:n]
 
 
 def waiting(con) -> list[dict]:
@@ -391,14 +415,21 @@ def run_page(run_id: int):
     for name, n in pending.items():
         lists[(name, "ytm")] = {"name": name, "to": "ytm", "created": False, "paired": False, "songs": [], "pending": n}
     groups = sorted(lists.values(), key=lambda g: (-len(g["songs"]) - g.get("pending", 0), g["name"].lower()))
-    return page("run.html", run=dict(run), likes=likes, lists=groups, wait=wait, nav="home")
+    prog = _prog()
+    return page("run.html", run=dict(run), likes=likes, lists=groups, wait=wait, prog=prog,
+                is_running=bool(prog) and prog["run_id"] == run_id, nav="home")
 
 
-@app.get("/review", response_class=HTMLResponse)
-def review_page():
+@app.get("/review")
+def old_review():
+    return RedirectResponse("/library/check", status_code=302)
+
+
+@app.get("/library/check", response_class=HTMLResponse)
+def check_page():
     with db.db() as con:
         rows, total = review_rows(con)
-    return page("review.html", rows=rows, total=total, nav="review")
+    return page("check.html", rows=rows, total=total, nav="library")
 
 
 def review_rows(con) -> tuple[list[dict], int]:
@@ -453,13 +484,13 @@ def review_decide(from_service: str = Form(...), source_id: str = Form(...), cho
         rows = [r for r in (matching.cached(con, from_service, sid) for sid in [source_id, *also[:5]])
                 if r and r["status"] == "review"]
         if not rows:
-            return RedirectResponse("/review", status_code=303)
+            return RedirectResponse("/library/check", status_code=303)
         offered = {c.get("id") for r in rows for c in json.loads(r["candidates"] or "[]")}
         if choice and choice not in offered:
             raise HTTPException(400, "Pick one of the songs shown.")
         for r in rows:   # the same song liked twice: one choice for both copies
             matching.resolve(con, from_service, r["source_id"], choice or None)
-    return RedirectResponse("/review", status_code=303)
+    return RedirectResponse("/library/check", status_code=303)
 
 
 def _playlist_rows(con):
@@ -514,22 +545,22 @@ def _playlist_rows(con):
     return rows, plan
 
 
-@app.get("/playlists", response_class=HTMLResponse)
-def playlists_page(f: str = "all"):
-    if f not in ("all", "on", "skipped"):
-        f = "all"
+@app.get("/playlists")
+def old_playlists(f: str = "all"):
+    return RedirectResponse("/library" + {"skipped": "#off"}.get(f, ""), status_code=302)
+
+
+@app.get("/library", response_class=HTMLResponse)
+def library_page():
     with db.db() as con:
         rows, plan = _playlist_rows(con)
         st = status(con)
-        run = con.execute("SELECT * FROM sync_runs WHERE id=?", (plan["run_id"],)).fetchone() if plan else None
-    counts = {"all": len(rows), "on": sum(r["on"] for r in rows), "skipped": sum(not r["on"] for r in rows)}
-    shown = [r for r in rows if f == "all" or (f == "on") == r["on"]]
-    return page("playlists.html", rows=shown, counts=counts, f=f, plan=plan, plan_run=dict(run) if run else None,
-                st=st, is_running=running(), prog=_prog(), nav="playlists")
+    return page("library.html", on=[r for r in rows if r["on"]], off=[r for r in rows if not r["on"]], plan=plan, st=st,
+                connected=bool(st["spotify"]) and st["ytm_ok"], prog=_prog(), nav="library")
 
 
 @app.post("/playlists/toggle")
-def playlist_toggle(key: str = Form(...), on: str = Form(...), f: str = Form("all")):
+def playlist_toggle(key: str = Form(...), on: str = Form(...)):
     want = on == "1"
     side, _, pid = key.partition(":")
     if side not in ("sp", "yt") or not pid.strip():
@@ -541,7 +572,7 @@ def playlist_toggle(key: str = Form(...), on: str = Form(...), f: str = Form("al
             prefs = db.get(con, "playlist_prefs") or {}
             prefs[key] = want
             db.put(con, "playlist_prefs", prefs)
-    return RedirectResponse(f"/playlists?f={quote(f)}", status_code=303)
+    return RedirectResponse("/library", status_code=303)
 
 
 TOP_RETRY = 600                       # seconds before asking again after Spotify failed
@@ -575,7 +606,7 @@ def stats_page(range: str = "medium_term"):
     if range not in stats.PERIOD:
         range = "medium_term"
     with db.db() as con:
-        data = stats.overview(con)
+        data = stats.overview(con, range)
         connected_sp = bool(db.get(con, "spotify_token"))
         top = spotify_top(con, range) if connected_sp else {}
         longer = stats.LONGER.get(range)
@@ -583,22 +614,80 @@ def stats_page(range: str = "medium_term"):
     lists = {"artists": stats.moves(top.get("artists", []), past.get("artists"), lambda a: a["name"].casefold()),
              "tracks": stats.moves(top.get("tracks", []), past.get("tracks"),
                                    lambda t: (t["title"].casefold(), (t["artists"] or [""])[0].casefold()))}
-    return page("stats.html", s=data, top=lists, err=top.get("err"), top_at=top.get("at"), rng=range, periods=stats.PERIOD,
+    return page("stats.html", s=data, say=stats.headlines(data, range), top=lists, err=top.get("err"), top_at=top.get("at"), rng=range, periods=stats.PERIOD,
                 longer=stats.PERIOD.get(longer),
                 connected=connected_sp, nav="stats")
 
 
-# --- setup and sign-in ------------------------------------------------------------------------
-@app.get("/setup", response_class=HTMLResponse)
-def setup_page(msg: str = ""):
+# --- settings, setup and sign-in ----------------------------------------------------------------
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(msg: str = ""):
     with db.db() as con:
         st = status(con)
         mac = relay_ok(con)
         apps = oauth.connected_apps(con) if config.MCP else []
         sp_playback = spotify.has_scopes(con, spotify.PLAYBACK_SCOPES)
-    return page("setup.html", st=st, redirect=config.SPOTIFY_REDIRECT, scopes=spotify.SCOPES.split(),
-                base=config.BASE_URL, msg=msg, mac=mac, nav="setup", mcp=config.MCP, mcp_url=config.MCP_URL,
-                apps=apps, sp_playback=sp_playback)
+    err = (st["ytm_check"] or {}).get("error")
+    return page("settings.html", st=st, scopes=spotify.SCOPES.split(), msg=msg, mac=mac, nav="settings", mcp=config.MCP,
+                mcp_url=config.MCP_URL, apps=apps, sp_playback=sp_playback, yt_plain=guide.plain(err))
+
+
+@app.get("/setup")
+def setup_start(msg: str = ""):
+    """Setup goes on where it stopped; once it is finished this address opens Settings."""
+    with db.db() as con:
+        to = guide.next_screen(con, status(con))
+    return RedirectResponse((f"/setup/{to}" if to else "/settings") + (f"?msg={quote(msg)}" if msg else ""), status_code=303)
+
+
+def setup_page(screen: str, msg: str = "", detail: str = "", typed: str = "", code: int = 200):
+    with db.db() as con:
+        st = status(con)
+        run = con.execute("SELECT * FROM sync_runs WHERE kind='sync' AND dry_run=1 ORDER BY id DESC LIMIT 1").fetchone()
+        prog = progress(con)
+        newest = newest_likes(con, 6) if screen in ("first-sync", "done") else []
+        done_before = guide.synced(con)
+    pend = st["ytm_pending"] or {}
+    left = pend.get("started", 0) + pend.get("expires_in", 1800) - time.time() if pend.get("started") else 1
+    err = (st["ytm_check"] or {}).get("error") if st["ytm"] else ""
+    return HTMLResponse(env.get_template("setup.html").render(
+        screen=screen, st=st, msg=msg, detail=detail, typed=typed, bars=guide.progress(screen), back=guide.back(screen, st),
+        redirect=config.SPOTIFY_REDIRECT, base=config.BASE_URL, local=config.BASE_URL.startswith("http://"), pend=pend,
+        code_over=left <= 0 or pend.get("error") in ("expired_token", "access_denied", "invalid_grant"),
+        yt_error=err, yt_plain=guide.plain(err), preview=dict(run) if run else None, prog=prog, is_running=bool(prog),
+        newest=newest, synced=done_before, mcp=config.MCP), status_code=code)
+
+
+@app.get("/setup/{screen}", response_class=HTMLResponse)
+def setup_screen(screen: str, msg: str = ""):
+    if screen not in guide.NAMES:
+        raise HTTPException(404)
+    with db.db() as con:
+        ok = guide.allowed(screen, status(con))
+    return setup_page(screen, msg) if ok else RedirectResponse("/setup", status_code=303)
+
+
+@app.post("/setup/go")
+def setup_go(to: str = Form(...)):
+    """Next: remembers the screen, so setup resumes there, also on another device."""
+    if to not in guide.NAMES:
+        raise HTTPException(400, "Unknown step")
+    with db.db() as con:
+        db.put(con, "setup_step", to)
+    return RedirectResponse(f"/setup/{to}", status_code=303)
+
+
+def _refused(request: Request, screen: str, msg: str, detail: str = "", typed: str = ""):
+    """Keys that do not work: said on the form, with what was typed still in it."""
+    if "application/json" in request.headers.get("accept", ""):
+        return JSONResponse({"error": msg, "detail": detail}, status_code=422)
+    return setup_page(screen, msg, detail, typed, code=422)
+
+
+def _go(request: Request, to: str):
+    if "application/json" in request.headers.get("accept", ""):
+        return JSONResponse({"to": to})
+    return RedirectResponse(to, status_code=303)
 
 
 @app.post("/setup/claude-disconnect")
@@ -606,20 +695,25 @@ def claude_disconnect(grant: str = Form("")):
     """Take away one connected app's access, or every app's (no grant)."""
     with db.db() as con:
         oauth.disconnect(con, grant or None)
-    return RedirectResponse("/setup#claude", status_code=303)
+    return RedirectResponse("/settings#claude", status_code=303)
 
 
 @app.post("/setup/spotify-app")
-def set_spotify_app(client_id: str = Form(...), client_secret: str = Form(...)):
-    if not client_id.strip() or not client_secret.strip():
-        return back_with("Paste both the Client ID and the secret.")
+def set_spotify_app(request: Request, client_id: str = Form(""), client_secret: str = Form("")):
+    cid, secret = client_id.strip(), client_secret.strip()
+    bad = guide.looks_wrong("spotify", cid, secret)
+    if bad:
+        return _refused(request, "spotify-keys", bad, typed=cid)
+    err = spotify.keys_error(cid, secret)
+    if err:
+        return _refused(request, "spotify-keys", guide.plain(err) or "Spotify refused these keys.", err, cid)
     with db.db() as con:
         old = db.get(con, "spotify_app") or {}
-        if old.get("client_id") and old["client_id"] != client_id.strip():   # another app: its sign-in can't be reused
+        if old.get("client_id") and old["client_id"] != cid:   # another app: its sign-in can't be reused
             for k in ("spotify_token", "spotify_user"):
                 db.delete(con, k)
-        db.put(con, "spotify_app", {"client_id": client_id.strip(), "client_secret": client_secret.strip()})
-    return RedirectResponse("/auth/spotify", status_code=303)
+        db.put(con, "spotify_app", {"client_id": cid, "client_secret": secret})
+    return _go(request, "/auth/spotify")
 
 
 @app.get("/auth/spotify")
@@ -632,35 +726,54 @@ def spotify_login():
         return RedirectResponse(spotify.authorize_url(con, config.SPOTIFY_REDIRECT, state), status_code=303)
 
 
+def _spotify_problem(why: str):
+    with db.db() as con:
+        connected = bool(db.get(con, "spotify_user"))
+    msg = guide.plain(why) or f"Spotify said: {why}"
+    return back_with(msg, "/settings" if connected else "/setup/spotify-keys")
+
+
 @app.get("/auth/spotify/callback")
 def spotify_callback(state: str = "", code: str = "", error: str = ""):
     with db.db() as con:
         saved = db.get(con, "spotify_state") or {}
         if not saved or not secrets.compare_digest(saved.get("state", ""), state):
-            raise HTTPException(400, "Sign-in expired. Start again from Setup.")
+            raise HTTPException(400, "This sign-in expired. Start again from Settings.")
         db.delete(con, "spotify_state")
         if error:
-            return back_with(f"Spotify said: {error}")
-        if not saved or not secrets.compare_digest(saved.get("state", ""), state) or time.time() - saved.get("at", 0) > 900:
-            raise HTTPException(400, "Sign-in expired. Start again from Setup.")
+            return _spotify_problem(error)
+        if time.time() - saved.get("at", 0) > 900:
+            raise HTTPException(400, "This sign-in expired. Start again from Settings.")
         try:
             spotify.exchange_code(con, code, config.SPOTIFY_REDIRECT)
         except Exception as e:  # noqa: BLE001
-            return back_with(str(e))
+            if not db.get(con, "spotify_user"):
+                db.delete(con, "spotify_token")   # a sign-in whose account could not be read is not a connection
+            return _spotify_problem(str(e))
     return RedirectResponse("/setup", status_code=303)
 
 
 @app.post("/setup/ytm-app")
-def set_ytm_app(client_id: str = Form(...), client_secret: str = Form(...)):
-    if not client_id.strip() or not client_secret.strip():
-        return back_with("Paste both the client ID and the secret.")
+def set_ytm_app(request: Request, client_id: str = Form(""), client_secret: str = Form("")):
+    cid, secret = client_id.strip(), client_secret.strip()
+    bad = guide.looks_wrong("google", cid, secret)
+    if bad:
+        return _refused(request, "google-client", bad, typed=cid)
     with db.db() as con:
-        db.put(con, "ytm_app", {"client_id": client_id.strip(), "client_secret": client_secret.strip()})
+        old, pending = db.get(con, "ytm_app"), db.get(con, "ytm_pending")
+        db.put(con, "ytm_app", {"client_id": cid, "client_secret": secret})
         try:
             ytm.start_device_login(con)
+            ytm.finish_device_login(con)   # asked once now: Google only checks the secret here
+            wrong = (db.get(con, "ytm_pending") or {}).get("error") in ("invalid_client", "unauthorized_client")
+            err = (db.get(con, "ytm_pending") or {}).get("error_text") or "client secret is invalid" if wrong else ""
         except Exception as e:  # noqa: BLE001
-            return back_with(str(e))
-    return RedirectResponse("/setup", status_code=303)
+            err = " ".join(str(e).split())[:200]
+        if err:   # keep what worked before
+            for k, v in (("ytm_app", old), ("ytm_pending", pending)):
+                db.put(con, k, v) if v else db.delete(con, k)
+            return _refused(request, "google-client", guide.plain(err) or "Google refused these keys.", err, cid)
+    return _go(request, "/setup/google-code")
 
 
 @app.post("/setup/ytm-start")
@@ -669,19 +782,37 @@ def ytm_start():
         try:
             ytm.start_device_login(con)
         except Exception as e:  # noqa: BLE001
-            return back_with(str(e))
-    return RedirectResponse("/setup", status_code=303)
+            return back_with(guide.plain(str(e)) or str(e), "/setup/google-client")
+    return RedirectResponse("/setup/google-code", status_code=303)
+
+
+@app.post("/setup/google-poll")
+def google_poll():
+    """The code page asks every few seconds: has the person approved it on Google's page yet?"""
+    with db.db() as con:
+        if not db.get(con, "ytm_pending"):
+            return {"state": "over"}   # approved or replaced in another tab
+        try:
+            ok = ytm.finish_device_login(con)
+        except Exception:  # noqa: BLE001 - Google unreachable for a moment: keep asking
+            return {"state": "waiting"}
+        if ok:
+            ytm.check(con)
+            return {"state": "over"}
+        why = (db.get(con, "ytm_pending") or {}).get("error")
+    return {"state": "waiting" if why in (None, "authorization_pending") else "slow" if why == "slow_down" else "over"}
 
 
 @app.post("/setup/ytm-finish")
 def ytm_finish():
+    """The same check by hand, for a browser without scripts."""
     with db.db() as con:
         try:
             ok = ytm.finish_device_login(con)
         except Exception as e:  # noqa: BLE001
-            return back_with(str(e))
+            return back_with(guide.plain(str(e)) or str(e), "/setup/google-code")
         if not ok:
-            return back_with("Not approved yet. Enter the code, then try again.")
+            return back_with("Not approved yet. Enter the code, then try again.", "/setup/google-code")
         ytm.check(con)
     return RedirectResponse("/setup", status_code=303)
 
@@ -703,7 +834,7 @@ def relay_signin():
         res = relay.start_signin(con)
     if not res.get("ok"):
         return back_with(f"Could not open the sign-in window: {res.get('error', 'relay offline')}"[:200])
-    return RedirectResponse("/setup#browser", status_code=303)
+    return RedirectResponse("/settings#youtube", status_code=303)
 
 
 @app.post("/setup/ytm-headers")
@@ -724,7 +855,7 @@ def ytm_headers(headers: str = Form(...)):
                 db.delete(con, "ytm_headers")
                 db.delete(con, "ytm_headers_check")
             return back_with(f"YouTube Music refused those headers: {res['error'][:150]}")
-    return RedirectResponse("/setup", status_code=303)
+    return RedirectResponse("/settings#youtube", status_code=303)
 
 
 @app.post("/setup/disconnect")
@@ -746,7 +877,7 @@ def disconnect(service: str = Form(...)):
         elif service == "ytm_app":
             for k in ("ytm_app", "ytm_auth", "ytm_pending", "ytm_check"):
                 db.delete(con, k)
-    return RedirectResponse("/setup", status_code=303)
+    return RedirectResponse("/settings", status_code=303)
 
 
 @app.get("/apple-touch-icon.png")
@@ -762,7 +893,7 @@ def health():
     return {"ok": True, "running": running(), "last_sync": dict(last) if last else None}
 
 
-# --- UI extras: cover art for templates, and the screenshot compare pages ----------------------
+# --- UI extras: cover art for templates, the error page ----------------------
 def cover(extra) -> str | None:
     """The picture in a track's `extra` (JSON text or dict), if it is one the page may load."""
     if isinstance(extra, str):
@@ -774,16 +905,6 @@ def cover(extra) -> str | None:
     return img if isinstance(img, str) and img.startswith(("https://", "data:image/")) else None
 
 
-def recent_art(service: str, n: int = 3) -> list[dict]:
-    """The newest liked songs on one side that have a picture (Home's cover stacks)."""
-    with db.db() as con:
-        rows = con.execute("""SELECT t.title, t.extra FROM likes l JOIN tracks t ON t.service=l.service AND t.service_id=l.track_id
-                              WHERE l.service=? AND l.removed_at IS NULL AND t.extra LIKE '%"image"%'
-                              ORDER BY COALESCE(l.liked_at, l.first_seen) DESC LIMIT ?""", (service, n * 2)).fetchall()
-    out = [{"title": r["title"], "image": cover(r["extra"])} for r in rows]
-    return [x for x in out if x["image"]][:n]
-
-
 def track_image(service: str, service_id) -> str | None:
     if not service_id:
         return None
@@ -792,16 +913,16 @@ def track_image(service: str, service_id) -> str | None:
     return cover(r["extra"]) if r else None
 
 
-def playlist_covers() -> dict[str, str]:
-    """'sp:<id>' / 'yt:<id>' -> the picture of the first song with one in the newest snapshot."""
-    out: dict[str, str] = {}
+def playlist_covers(n: int = 4) -> dict[str, list[str]]:
+    """'sp:<id>' / 'yt:<id>' -> up to n different pictures from the first songs in the newest snapshot."""
+    out: dict[str, list[str]] = {}
     with db.db() as con:
         snaps = con.execute("""SELECT s.service, s.playlist_id, s.items FROM playlist_snapshots s
                                JOIN (SELECT service, playlist_id, MAX(taken) taken FROM playlist_snapshots GROUP BY service, playlist_id) m
                                ON m.service=s.service AND m.playlist_id=s.playlist_id AND m.taken=s.taken""").fetchall()
         for s in snaps:
             try:
-                ids = [str(i) for i in json.loads(s["items"])[:8]]
+                ids = [str(i) for i in json.loads(s["items"])[:16]]
             except (ValueError, TypeError):
                 continue
             if not ids:
@@ -809,11 +930,28 @@ def playlist_covers() -> dict[str, str]:
             found = {r["service_id"]: cover(r["extra"]) for r in con.execute(
                 f"SELECT service_id, extra FROM tracks WHERE service=? AND service_id IN ({','.join('?' * len(ids))})",
                 (s["service"], *ids))}
-            img = next((found[i] for i in ids if found.get(i)), None)
-            if img:
-                out[("sp:" if s["service"] == "spotify" else "yt:") + s["playlist_id"]] = img
+            imgs = list(dict.fromkeys(found[i] for i in ids if found.get(i)))
+            if imgs:
+                out[("sp:" if s["service"] == "spotify" else "yt:") + s["playlist_id"]] = imgs[:n]
     return out
 
 
 env.filters["cover"] = cover
-env.globals.update(recent_art=recent_art, track_image=track_image, playlist_covers=playlist_covers)
+
+
+def to_check() -> int:
+    """Songs waiting for a choice (the number on Library)."""
+    with db.db() as con:
+        return _review_count(con)
+
+
+@app.exception_handler(HTTPException)
+@app.exception_handler(StarletteHTTPException)
+async def problem(request: Request, e):
+    """The site's own page with a way back, for people; JSON for everything else."""
+    if "text/html" not in request.headers.get("accept", ""):
+        return JSONResponse({"detail": e.detail}, status_code=e.status_code)
+    return HTMLResponse(env.get_template("problem.html").render(code=e.status_code, detail=e.detail), status_code=e.status_code)
+
+
+env.globals.update(track_image=track_image, playlist_covers=playlist_covers, to_check=to_check)

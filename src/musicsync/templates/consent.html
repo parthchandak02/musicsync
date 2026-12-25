@@ -1,15 +1,13 @@
 {% extends "base.html" %}{% block title %}Allow access · Music sync{% endblock %}{% block header %}{% endblock %}{% block main %}
-<section class="panel signin">
-<div class="pb"><img src="/static/icon.svg" alt="" width="52" height="52"><h1>Music sync</h1></div>
-<div class="pb">
+<section class="card-page"><img src="/static/icon.svg" alt="" width="56" height="56">
+<h1>Music sync</h1>
 {% if error %}<p class="note bad" role="alert">{{ error }}</p>
 {% else %}
 <p><b>{{ who }}</b> wants to use your Music sync.</p>
 <small>It can search, read your libraries and stats, and like, add or remove songs on Spotify and YouTube Music. Claude asks you before each change. Your Spotify and Google keys stay on this server.</small>
 <form method="post" action="/oauth/authorize" class="form"><input type="hidden" name="rid" value="{{ rid }}">
-<div class="actions"><button class="btn main" name="decision" value="allow">{{ icon('check') }}Allow</button>
-<button class="btn" name="decision" value="deny">{{ icon('x') }}Deny</button></div></form>
-<small>Disconnect any time on Setup.</small>
-{% endif %}
-</div></section>
+<button class="btn main" name="decision" value="allow">{{ icon('check') }}Allow</button>
+<button class="btn" name="decision" value="deny">{{ icon('x') }}Deny</button></form>
+<small>Disconnect any time in Settings.</small>
+{% endif %}</section>
 {% endblock %}

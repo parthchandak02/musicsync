@@ -155,6 +155,35 @@ def releases(liked: list[dict], today: date | None = None) -> list[dict]:
         {"label": str(y), "n": n[y], "tick": str(y) if y % 5 == 0 else ""} for y in range(start, max(this, max(n)) + 1)]
 
 
+# --- the page's time range --------------------------------------------------------------------------
+def window(liked: list[dict], rng: str, today: date | None = None) -> dict | None:
+    """Likes in the chosen range, counted like `history` (made by hand, dated, no library moved in):
+    the last 28 days one by one, or the last 6 months month by month. None for all time, where the
+    page shows `history` itself."""
+    if rng not in ("short_term", "medium_term"):
+        return None
+    today = today or datetime.now(config.TZ).date()
+    dated = [(_day(s["liked"]), s) for s in liked if s["liked"]]
+    per_day = Counter(d for d, _ in dated)
+    if rng == "short_term":
+        slots = [today - timedelta(days=27 - i) for i in range(28)]
+        slot = lambda d: d   # noqa: E731
+        bars = [{"label": d.strftime("%a %-d %b"), "tick": "Today" if d == today else day_label(d) if (today - d).days % 7 == 0 else ""}
+                for d in slots]
+    else:
+        y, m = today.year, today.month
+        slots = [date(y + (m - 1 - i) // 12, (m - 1 - i) % 12 + 1, 1) for i in range(5, -1, -1)]
+        slot = lambda d: d.replace(day=1)   # noqa: E731
+        bars = [{"label": d.strftime("%B %Y") + (" so far" if d == slots[-1] else ""), "tick": d.strftime("%b")} for d in slots]
+    kept = [(d, s) for d, s in dated if per_day[d] < IMPORT_DAY and slots[0] <= d <= today]
+    n = Counter(slot(d) for d, _ in kept)
+    for b, d in zip(bars, slots):
+        b["n"] = n[d]
+    chart = columns("Songs liked per day" if rng == "short_term" else "Songs liked per month", "songs", bars, thick=rng == "medium_term")
+    return {"n": len(kept), "artists": by_artist([s for _, s in kept], 20), "chart": chart,
+            "imports": [{"day": day_label(d) + f" {d.year}", "n": c} for d, c in sorted(per_day.items()) if c >= IMPORT_DAY and slots[0] <= d <= today]}
+
+
 # --- plays ------------------------------------------------------------------------------------------
 def plays(con) -> list[dict]:
     """Every logged play, newest first, with its song and its day here."""
@@ -283,8 +312,8 @@ def _day_bars(days, today):
     return out
 
 
-def overview(con) -> dict:
-    """Everything on the page except Spotify's own top lists."""
+def overview(con, rng: str = "long_term") -> dict:
+    """Everything on the page except Spotify's own top lists. `rng` only sets `window`."""
     liked, log = songs(con), plays(con)
     hist, heard = history(liked), listening(log)
     today = datetime.now(config.TZ).date()
@@ -309,5 +338,37 @@ def overview(con) -> dict:
                "clock": datetime.fromtimestamp(p["at"], config.TZ).strftime("%-I:%M %p %Z")} for p in latest(log, 10)]
     return {"songs": len(liked), "artists": len({a.casefold() for s in liked for a in s["artists"]}), "likes": per,
             "both": sum(len(s["services"]) == 2 for s in liked), "library_ms": sum(s["duration_ms"] or 0 for s in liked),
-            "history": hist, "top_liked": by_artist(liked, 20), "heard": heard, "recent": recent,
+            "window": window(liked, rng), "released": ages, "history": hist, "top_liked": by_artist(liked, 20), "heard": heard, "recent": recent,
             "charts": charts, "zone": datetime.now(config.TZ).tzname()}
+
+
+# --- a sentence over each part, from the same numbers -------------------------------------------------
+def headlines(s: dict, rng: str) -> dict:
+    """What each part of the page says, in one line; a part with too little to say has none."""
+    out = {}
+    h, w, heard = s["history"], s["window"], s["heard"]
+    n = w["n"] if w else h["n"]
+    span = {"short_term": "in the last 4 weeks", "medium_term": "in the last 6 months"}.get(rng)
+    if span:
+        out["liked"] = f"{n:,} new {'song' if n == 1 else 'songs'} {span}" if n else f"No new songs {span}"
+    elif n:
+        best = max(h["months"], key=lambda m: m["n"])
+        out["liked"] = f"{date(best['year'], best['month'], 1).strftime('%B %Y')} was your biggest month"
+    ages = s["released"]
+    total = sum(b["n"] for b in ages)
+    if total >= 10:
+        got = 0
+        for b in reversed(ages):
+            got += b["n"]
+            if got * 2 >= total:
+                out["released"] = f"Half your songs came out in {b['label']} or later" if b["label"].isdigit() else f"Half your songs came out {b['label'].lower()}"
+                break
+    if heard["week"]:
+        k = heard["week"]["n"]
+        out["heard"] = f"{k:,} {'play' if k == 1 else 'plays'} in the last 7 days"
+    if heard["hours"]:
+        at = max(range(24), key=lambda i: heard["hours"][i])
+        out["hours"] = f"You listen most around {hour_label(at)}"
+    if heard["weekdays"]:
+        out["weekdays"] = f"{WEEKDAYS_LONG[max(range(7), key=lambda i: heard['weekdays'][i])]} is your biggest day"
+    return out

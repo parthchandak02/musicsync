@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block title %}{{ 'Not found' if code == 404 else 'Something is off' }} · Music sync{% endblock %}{% block header %}{% endblock %}{% block main %}
+<section class="card-page"><img src="/static/icon.svg" alt="" width="56" height="56">
+<h1>{{ 'Nothing here' if code == 404 else 'That didn’t work' }}</h1>
+<p>{{ 'This page doesn’t exist, or it moved.' if code == 404 else detail }}</p>
+<a class="btn main" href="{{ '/' if code == 404 else '/settings' }}">{{ icon('home' if code == 404 else 'gear') }}{{ 'Open Home' if code == 404 else 'Open Settings' }}</a></section>
+{% endblock %}

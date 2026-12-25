@@ -69,6 +69,22 @@ def _token_request(con, data: dict) -> dict:
     return r.json()
 
 
+def keys_error(client_id: str, secret: str) -> str | None:
+    """Ask Spotify whether this ID and secret belong together (no sign-in needed). None when they do,
+    or when Spotify could not be asked: the sign-in that follows finds out."""
+    basic = base64.b64encode(f"{client_id}:{secret}".encode()).decode()
+    try:
+        r = httpx.post(TOKEN_URL, data={"grant_type": "client_credentials"}, headers={"Authorization": f"Basic {basic}"}, timeout=15)
+    except httpx.HTTPError:
+        return None
+    if r.status_code not in (400, 401):
+        return None
+    try:
+        return r.json().get("error_description") or r.json().get("error") or "invalid_client"
+    except ValueError:
+        return "invalid_client"
+
+
 def exchange_code(con, code: str, redirect_uri: str) -> None:
     tok = _token_request(con, {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri})
     tok["expires_at"] = time.time() + tok.get("expires_in", 3600) - 60

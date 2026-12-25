@@ -667,8 +667,8 @@ def spotify_create_playlist(name: str, description: str = "") -> dict:
 def _player(con) -> Spotify:
     sp = _sp(con)
     if not spotify.has_scopes(con, spotify.PLAYBACK_SCOPES):
-        raise Refused(f"Playback needs one more Spotify sign-in: open {config.BASE_URL}/setup and press "
-                      "“Sign in to Spotify again” in the Claude panel.")
+        raise Refused(f"Playback needs one more Spotify sign-in: open {config.BASE_URL}/settings#claude "
+                      "and press “Sign in to Spotify again”.")
     return sp
 
 

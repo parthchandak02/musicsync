@@ -1,0 +1,12 @@
+{%- from "icons.html" import icon -%}
+{%- macro copy(value, label='Copy') -%}
+<div class="copy"><code>{{ value }}</code><button type="button" data-copy="{{ value }}" aria-label="Copy {{ value }}">{{ icon('copy') }}<span>{{ label }}</span></button></div>
+{%- endmacro %}
+{%- macro ext(href, text, cls='main') -%}
+<a class="btn {{ cls }}" href="{{ href }}" target="_blank" rel="noopener" data-open>{{ icon('ext') }}{{ text }}</a>
+{%- endmacro %}
+{#- One line of the other site's form: what the field is called there and what goes in it. -#}
+{%- macro field(name, value='', note='', press='') -%}
+<li>{% if press %}<div><small>{{ name }}</small><span class="press">{{ press }}</span>{% if note %}<small>{{ note }}</small>{% endif %}</div>
+{% else %}<div><small>{{ name }}</small>{% if value %}{{ copy(value) }}{% endif %}{% if note %}<span class="say-note">{{ note }}</span>{% endif %}</div>{% endif %}</li>
+{%- endmacro %}

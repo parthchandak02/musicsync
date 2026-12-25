@@ -1,9 +1,9 @@
 {% if st.relay %}{% set r = st.relay %}
-<ul class="rows relay">
+<ul class="rows">
 <li><span class="grow"><b>Home relay</b><small>{% if r.online %}{% if r.last_request %}Last request {{ r.last_request|ago }}{% else %}Ready{% endif %}{% elif r.at %}{{ r.error or 'Offline' }}{% else %}Not checked yet{% endif %}</small></span>
 <span class="tag {{ 'ok' if r.online else ('bad' if r.at else '') }}">{{ 'Online' if r.online else ('Offline' if r.at else '…') }}</span></li>
 <li><span class="grow"><b>YouTube Music sign-in</b><small>{% if r.signin == 'signed_in' %}Kept fresh on your Mac{% if r.keepalive_at %} · refreshed {{ r.keepalive_at|ago }}{% endif %}{% elif r.signin == 'signing_in' %}A Chrome window is open on your Mac: sign in there{% else %}{{ r.signin_error or 'Not signed in yet' }}{% endif %}</small></span>
 <span class="tag {{ 'ok' if r.signin == 'signed_in' else 'warn' if r.signin == 'signing_in' else 'bad' }}">{{ 'On' if r.signin == 'signed_in' else 'Waiting' if r.signin == 'signing_in' else 'Sign in' }}</span></li>
 </ul>
-{% if r.online and r.signin != 'signed_in' %}<form method="post" action="/setup/relay-signin" class="actions"><button class="btn {{ 'main' if r.signin != 'signing_in' }}">{{ icon('link') }}{{ 'Open the sign-in window again' if r.signin == 'signing_in' else 'Sign in on my Mac' }}</button></form>{% endif %}
+{% if r.online and r.signin != 'signed_in' %}<form method="post" action="/setup/relay-signin" class="actions"><button class="btn">{{ icon('arrow') }}{{ 'Open the sign-in window again' if r.signin == 'signing_in' else 'Sign in on my Mac' }}</button></form>{% endif %}
 {% endif %}

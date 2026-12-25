@@ -5,6 +5,33 @@ import argparse
 import sys
 
 
+def _ready(port: int) -> None:
+    """Start with nothing configured: the address is this computer, and the password is made up once and
+    kept in the data folder. Both are read by config.py, which is imported after this."""
+    import os
+    import secrets
+    os.environ.setdefault("MUSICSYNC_BASE_URL", "")
+    if not os.environ["MUSICSYNC_BASE_URL"].strip():
+        os.environ["MUSICSYNC_BASE_URL"] = f"http://127.0.0.1:{port}"
+    url = os.environ["MUSICSYNC_BASE_URL"].strip()
+    note = ""
+    if (os.environ.get("MUSICSYNC_AUTH") or "password").strip() == "password" and not (os.environ.get("MUSICSYNC_PASSWORD") or "").strip():
+        from . import db
+        path = db.DATA_DIR / "password.txt"
+        word = path.read_text().strip() if path.exists() else ""
+        if len(word) < 12:
+            db.DATA_DIR.mkdir(parents=True, exist_ok=True)
+            word = "-".join("".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(5)) for _ in range(3))
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(word + "\n")
+            note = f"  Password  {word}\n            (kept in {path})\n"
+        else:
+            note = f"  Password  in {path}\n"
+        os.environ["MUSICSYNC_PASSWORD"] = word
+    print(f"\n  Music sync\n  Open      {url}\n{note}", flush=True)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="musicsync")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -24,6 +51,7 @@ def main(argv=None) -> int:
 
     if a.cmd == "serve":
         import uvicorn
+        _ready(a.port)
         uvicorn.run("musicsync.web:app", host=a.host, port=a.port, proxy_headers=True, forwarded_allow_ips="*")
         return 0
     from . import jobs, sync

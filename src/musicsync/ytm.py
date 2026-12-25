@@ -121,7 +121,8 @@ def finish_device_login(con) -> bool:
         "client_id": c["client_id"], "client_secret": c["client_secret"], "device_code": pend["device_code"],
         "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
     tok = r.json()
-    if "access_token" not in tok:
+    if "access_token" not in tok:   # why not yet, for the setup page: authorization_pending, expired_token, ...
+        db.put(con, "ytm_pending", {**pend, "error": tok.get("error"), "error_text": tok.get("error_description")})
         return False
     tok["expires_at"] = int(time.time()) + int(tok.get("expires_in", 3600))
     db.put(con, "ytm_auth", {"kind": "oauth", "token": tok})

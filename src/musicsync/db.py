@@ -11,7 +11,16 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-DATA_DIR = Path(os.environ.get("MUSICSYNC_DATA_DIR", Path(__file__).resolve().parents[2] / "data"))
+def _default_dir() -> Path:
+    """<checkout>/data when run from the source folder; else a folder in the person's home (an installed
+    copy lives in a cache that updates throw away)."""
+    root = Path(__file__).resolve().parents[2]
+    if (root / "pyproject.toml").exists():
+        return root / "data"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "musicsync"
+
+
+DATA_DIR = Path(os.environ["MUSICSYNC_DATA_DIR"]) if os.environ.get("MUSICSYNC_DATA_DIR") else _default_dir()
 DB_PATH = DATA_DIR / "musicsync.sqlite"
 
 SCHEMA = [

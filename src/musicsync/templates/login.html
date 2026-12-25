@@ -1,13 +1,12 @@
 {% extends "base.html" %}{% block title %}Sign in · Music sync{% endblock %}{% block header %}{% endblock %}{% block main %}
-<section class="panel signin">
-<div class="pb"><img src="/static/icon.svg" alt="" width="52" height="52"><h1>Music sync</h1></div>
-<div class="pb">
+<section class="card-page"><img src="/static/icon.svg" alt="" width="56" height="56">
+<h1>Music sync</h1>
 {% if no_password %}<p class="note bad">No password is set. Add MUSICSYNC_PASSWORD to the server's .env and restart.</p>
 {% else %}
 {% if msg %}<p class="note bad" role="alert">{{ msg }}</p>{% endif %}
 <form method="post" action="/login" class="form"><input type="hidden" name="next" value="{{ next }}">
 <label>Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <button class="btn main">{{ icon('key') }}Sign in</button></form>
-{% endif %}
-</div></section>
+<details class="help"><summary class="btn small">{{ icon('info') }}Where is it?</summary><p class="muted">Shown in the terminal the first time Music sync starts, unless you chose your own (MUSICSYNC_PASSWORD).</p></details>
+{% endif %}</section>
 {% endblock %}

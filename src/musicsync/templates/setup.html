@@ -1,214 +1,135 @@
-{% extends "base.html" %}{% block title %}Setup · Music sync{% endblock %}{% block main %}
-{% macro copy(value, label='Copy') -%}
-<div class="copy"><code>{{ value }}</code><button type="button" data-copy="{{ value }}" aria-label="Copy {{ value }}">{{ icon('copy') }}<span>{{ label }}</span></button></div>
-{%- endmacro %}
-{% macro ext(href, text) -%}<a class="btn" href="{{ href }}" target="_blank" rel="noopener">{{ icon('ext') }}{{ text }}</a>{%- endmacro %}
-
-<div class="pagehead"><h1>Setup</h1>
-<span class="tag {{ 'ok' if st.spotify and st.ytm_ok else '' }}">{{ (1 if st.spotify else 0) + (1 if st.ytm_ok else 0) }} of 2 connected</span></div>
-{% if msg %}<p class="note bad" role="alert">{{ msg }}</p>{% endif %}
-{% if apps %}
-<section class="panel" id="apps">
-<div class="ph"><h2>{{ icon('link') }}Connected apps</h2><span class="tag ok">{{ apps|length }}</span></div>
-<ul class="rows">
-{% for a in apps %}<li><span class="grow"><b>{{ a.who }}</b><small>Allowed {{ a.created|when }}{% if a.ip %} from {{ a.ip }}{% endif %} · used {{ a.last_used|ago }}</small></span>
-<form method="post" action="/setup/claude-disconnect"><input type="hidden" name="grant" value="{{ a.grant_id }}"><button class="btn small danger" aria-label="Disconnect {{ a.who }}">{{ icon('x') }}Disconnect</button></form></li>{% endfor %}
-</ul>
-<div class="pb"><small>Not you? Disconnect it and change the site password.</small>
-<div class="actions"><form method="post" action="/setup/claude-disconnect"><button class="btn danger">{{ icon('unlink') }}Disconnect all</button></form></div></div>
-</section>
-{% endif %}
-
-<div class="cols">
-<!-- ============================== Spotify ============================== -->
-<section class="panel">
-<div class="ph"><h2><span class="svc sp"></span>Spotify</h2>
-{% if st.spotify %}<span class="tag ok">{{ icon('check') }}Connected</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
-{% if st.spotify %}<div class="pb"><p>Signed in as <b>{{ st.spotify.name }}</b>.</p>{% if st.spotify_search_wait %}<p class="note warn">Spotify paused searches until {{ st.spotify_search_wait|when }}. Likes and playlists still sync.</p>{% endif %}</div>
-<details class="pb"><summary class="btn small">{{ icon('list') }}Setup steps and keys</summary>{% endif %}
-<ol class="steps">
-<li class="{{ 'done' if st.spotify_app }}"><div class="body">
-<span class="t">Create a Spotify app</span>
-<small>Use the Spotify account you sync. It needs Premium.</small>
-<div class="actions">{{ ext('https://developer.spotify.com/dashboard/create', 'Open Spotify dashboard') }}</div>
-</div></li>
-
-<li class="{{ 'done' if st.spotify_app }}"><div class="body">
-<span class="t">Fill in the form</span>
-<small>App name</small>{{ copy('Music sync') }}
-<small>Redirect URI</small>{{ copy(redirect) }}
-<small>If it asks which API you will use, tick <b>Web API</b>.</small>
-</div></li>
-
-<li class="{{ 'done' if st.spotify_app }}"><div class="body">
-<span class="t">Paste the Client ID and secret <small>Settings › Basic Information</small></span>
-{% if st.spotify_app %}
-<div class="saved"><span class="tag ok">{{ icon('check') }}Saved</span><code>{{ st.spotify_id_masked }}</code><small>secret hidden</small></div>
-<details><summary class="btn small">{{ icon('pencil') }}Replace</summary>
-<form method="post" action="/setup/spotify-app" class="form">
-<label>Client ID<input name="client_id" required autocomplete="off" spellcheck="false"></label>
+{% extends "base.html" %}{% from "parts.html" import copy, ext, field %}{% from "icons.html" import icon, art, glow, shelf %}{% block title %}Setup · Music sync{% endblock %}{% block body %}in-setup{% endblock %}
+{% block header %}
+<header class="top"><a class="brand" href="{{ '/' if st.spotify or st.ytm else '/setup' }}"><img src="/static/icon.svg" alt="" width="30" height="30">Music sync</a>
+{% if (st.spotify or st.ytm) and screen != 'done' %}<a class="btn small later" href="/">{{ 'Close' if synced else 'Finish later' }}</a>{% endif %}</header>
+{% if screen != 'welcome' %}<ol class="bars" aria-label="Setup progress">{% for b in bars %}<li class="{{ 'now' if b.now }}"{% if b.now %} aria-current="step"{% endif %}><progress max="{{ b.of }}" value="{{ b.done }}" aria-hidden="true"></progress><span>{{ b.name }}{% if b.done == b.of %}<span class="sr">, done</span>{{ icon('check') }}{% elif b.now and b.of > 2 %} <small>{{ b.step }} of {{ b.of }}</small>{% endif %}</span></li>{% endfor %}</ol>{% endif %}
+{% endblock %}
+{% macro next(to, words, cls='') %}<form method="post" action="/setup/go"><input type="hidden" name="to" value="{{ to }}"><button class="btn {{ cls }}" data-next>{{ words }}{{ icon('arrow') }}</button></form>{% endmacro %}
+{% macro keys(action, id_hint, button) %}
+<form method="post" action="{{ action }}" class="form" data-keys>
+<label>Client ID<input name="client_id" value="{{ typed }}" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="{{ id_hint }}"></label>
 <label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
-<button class="btn main">{{ icon('key') }}Save and sign in</button></form></details>
-{% else %}
-<form method="post" action="/setup/spotify-app" class="form">
-<label>Client ID<input name="client_id" required autocomplete="off" spellcheck="false"></label>
-<label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
-<button class="btn main">{{ icon('key') }}Save and sign in</button></form>
-{% endif %}
-</div></li>
+<p class="note bad" role="alert" data-error {% if not msg %}hidden{% endif %}><span>{{ msg }}</span><small class="raw">{{ detail }}</small></p>
+<button class="btn main">{{ icon('key') }}{{ button }}</button></form>{% endmacro %}
+{% macro alert() %}{% if msg %}<p class="note bad" role="alert">{{ msg }}</p>{% endif %}{% endmacro %}
 
-<li class="{{ 'done' if st.spotify }}"><div class="body">
-<span class="t">Sign in to Spotify</span>
-{% if st.spotify %}<small>Connected as {{ st.spotify.name }}.</small>
-<div class="actions"><a class="btn" href="/auth/spotify">{{ icon('link') }}Sign in again</a>
-<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="spotify"><button class="btn danger">{{ icon('unlink') }}Disconnect Spotify</button></form></div>
-{% elif st.spotify_app %}<div class="actions"><a class="btn main" href="/auth/spotify">{{ icon('link') }}Sign in to Spotify</a></div>
-{% else %}<small>After step 3.</small>{% endif %}
-<details><summary class="btn small">{{ icon('eye') }}What it can access</summary>
-<div class="chips">{% for s in scopes %}<code>{{ s }}</code>{% endfor %}</div>
-<small>Someone else's Spotify? Add their email under User Management in the app (up to 5 people).</small>
-</details>
-</div></li>
-</ol>
-{% if st.spotify %}</details>{% endif %}
-</section>
+{% block main %}
+<article class="step step-{{ screen }}">
+{% if screen == 'welcome' %}
+<div class="task"><h1>One library, both apps</h1>
+<p class="sub">Your likes and playlists, kept the same on Spotify and YouTube Music. It only adds, never removes.</p>
+<ul class="need">
+<li><span class="svc sp"></span><span><b>Spotify Premium</b><small>Spotify asks for it to connect your own app</small></span></li>
+<li><span class="svc yt"></span><span><b>The Google account you use for YouTube Music</b><small>Free</small></span></li>
+<li>{{ icon('clock') }}<span><b>About 10 minutes</b><small>Easiest on a computer. You can stop and come back.</small></span></li></ul>
+<p class="muted">You’ll make a small free app at each service, so the keys are yours alone. Every step shows what to press and what to paste.</p>
+<div class="actions">{{ next('spotify-app', 'Start with Spotify', 'main') }}</div></div>
+<div class="twin" aria-hidden="true"><span class="disc sp"></span><span class="disc yt"></span><span class="mid"></span></div>
 
-<!-- ============================== YouTube Music ============================== -->
-<section class="panel">
-<div class="ph"><h2><span class="svc yt"></span>YouTube Music</h2>
-{% if st.ytm_ok and not mac and st.ytm_quota.used >= st.ytm_quota_stop %}<span class="tag warn">Allowance used today</span>{% elif st.ytm_ok %}<span class="tag ok">{{ icon('check') }}Connected</span>{% elif st.ytm %}<span class="tag bad">Needs attention</span>{% else %}<span class="tag">Not connected</span>{% endif %}</div>
-{% if st.ytm_ok %}
-<div class="pb"><p>{% if mac %}Changes go through your Mac. The official YouTube API is the backup.{% else %}Signed in with Google, through the official YouTube API.{% endif %}</p>
-<small>Backup route today: {{ '{:,}'.format(st.ytm_quota.used) }} of {{ '{:,}'.format(st.ytm_quota_stop) }} YouTube units used (resets midnight Pacific).</small>
-<div class="actions"><form method="post" action="/setup/ytm-check"><button class="btn small">{{ icon('sync') }}Test again</button></form>
-<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="ytm"><button class="btn danger">{{ icon('unlink') }}Disconnect YouTube Music</button></form></div></div>
-{% else %}
-{% if st.ytm %}
-<div class="pb"><p class="note bad">YouTube refused a test call{% if st.ytm_check and st.ytm_check.error %}: {{ st.ytm_check.error }}{% else %} (not tested yet){% endif %}</p>
-<div class="actions"><form method="post" action="/setup/ytm-check"><button class="btn">{{ icon('sync') }}Test again</button></form>
-<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="ytm"><button class="btn danger">{{ icon('unlink') }}Disconnect</button></form></div></div>
-{% endif %}
-<div class="pb"><small>Uses the official YouTube Data API with your own Google sign-in. Free; about 150 changes a day.</small></div>
-<ol class="steps">
-<li class="{{ 'done' if st.ytm_app }}"><div class="body">
-<span class="t">Turn on YouTube Data API v3</span>
-<small>Pick or create a Google Cloud project first.</small>
-<div class="actions">{{ ext('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'Open API page') }}</div>
-</div></li>
-<li class="{{ 'done' if st.ytm_app }}"><div class="body">
-<span class="t">Set up the consent screen</span>
-<small>Audience: External. Then <b>Publish app</b>, or the sign-in stops after 7 days.</small>
-<div class="actions">{{ ext('https://console.cloud.google.com/auth/overview', 'Consent screen') }}{{ ext('https://console.cloud.google.com/auth/audience', 'Publish') }}</div>
-</div></li>
-<li class="{{ 'done' if st.ytm_app }}"><div class="body">
-<span class="t">Create an OAuth client</span>
-<small>Application type</small>{{ copy('TVs and Limited Input devices') }}
-<small>Name</small>{{ copy('Music sync') }}
-<div class="actions">{{ ext('https://console.cloud.google.com/auth/clients/create', 'Create client') }}</div>
-</div></li>
-<li class="{{ 'done' if st.ytm_app }}"><div class="body">
-<span class="t">Paste the client ID and secret</span>
-{% if st.ytm_app %}
-<div class="saved"><span class="tag ok">{{ icon('check') }}Saved</span><code>{{ st.ytm_id_masked }}</code><small>secret hidden</small></div>
-{% endif %}
-<form method="post" action="/setup/ytm-app" class="form">
-<label>Client ID<input name="client_id" required autocomplete="off" spellcheck="false"></label>
-<label>Client secret<input name="client_secret" type="password" required autocomplete="off"></label>
-<button class="btn">{{ icon('key') }}{{ 'Replace and get code' if st.ytm_app else 'Save and get code' }}</button></form>
-</div></li>
-<li class="{{ 'done' if st.ytm_ok }}"><div class="body">
-<span class="t">Approve on Google</span>
-{% if st.ytm_pending %}
-<small>Open the page, sign in with your YouTube Music account, enter this code:</small>
-<p class="code">{{ st.ytm_pending.user_code }}</p>
-{{ copy(st.ytm_pending.user_code, 'Copy code') }}
-<div class="actions">{{ ext(st.ytm_pending.verification_url, 'Open Google') }}
-<form method="post" action="/setup/ytm-finish"><button class="btn main">{{ icon('check') }}I approved it</button></form>
-<form method="post" action="/setup/ytm-start"><button class="btn small">{{ icon('sync') }}New code</button></form></div>
-{% elif st.ytm_app %}
-<form method="post" action="/setup/ytm-start"><button class="btn">{{ icon('key') }}Get sign-in code</button></form>
-{% else %}<small>After step 4.</small>{% endif %}
-</div></li>
-</ol>
-{% endif %}
-</section>
+{% elif screen == 'spotify-app' %}
+<div class="task"><h1>Create your Spotify app</h1>
+<p class="sub">Sign in with the account you want to sync, fill in the form like this, and press Save.</p>
+<div class="actions">{{ ext('https://developer.spotify.com/dashboard/create', 'Open Spotify') }}{{ next('spotify-keys', 'I saved it') }}</div></div>
+<div class="mirror"><p>developer.spotify.com</p><ol>
+{{ field('App name', 'Music sync') }}{{ field('App description', 'Keeps my music in step') }}
+{{ field('Redirect URIs', redirect, 'Paste it, then press Add') }}
+{{ field('Which API/SDKs are you planning to use?', note='Tick Web API') }}
+{{ field('Agree to the terms, then', press='Save') }}</ol></div>
 
-<!-- ============================== fast path: home relay / browser headers ============================== -->
-{% if st.relay %}
-<section class="panel" id="browser">
-<div class="ph"><h2><span class="svc yt"></span>Fast sync</h2>
-{% if st.relay.signin == 'signed_in' %}<span class="tag ok">{{ icon('check') }}On</span>{% else %}<span class="tag">Recommended</span>{% endif %}</div>
-<div class="pb"><small>No daily limit: YouTube Music searches and changes go through your Mac, signed in there. The official API stays as the backup.</small>
-{% include "_relay.html" %}
-{% if st.relay.signin == 'signing_in' %}<small>Sign in to YouTube Music in that window. It closes by itself when done.</small>{% endif %}
+{% elif screen == 'spotify-keys' %}
+<div class="task">{% if st.spotify_app and not st.spotify and not typed and not msg %}<h1>Sign in to Spotify</h1>
+<p class="sub">Your keys work. Press Agree on Spotify’s page and you’ll come back here.</p>
+<div class="actions"><a class="btn main" href="/auth/spotify">{{ icon('arrow') }}Sign in to Spotify</a></div>
+<details class="alt"><summary class="btn small">{{ icon('key') }}Use other keys</summary>{{ keys('/setup/spotify-app', '32 letters and numbers', 'Check and sign in') }}</details>
+{% else %}<h1>Paste its keys</h1>
+<p class="sub">Open your new app on Spotify, then Settings. Both are under Basic Information.</p>
+{{ keys('/setup/spotify-app', '32 letters and numbers', 'Check and sign in') }}{% endif %}
+<details class="alt"><summary class="btn small">{{ icon('info') }}Spotify shows an error?</summary><p class="muted">“Invalid redirect URI” means this address is missing in your app’s Settings, or differs by a character:</p>{{ copy(redirect) }}<p class="muted">Syncing someone else’s Spotify? Add their email under User Management in the app first.</p></details></div>
+<div class="mirror"><p>developer.spotify.com › Settings</p><ol>
+{{ field('Client ID', note='Copy it into the first box') }}{{ field('Below it', press='View client secret', note='Copy it into the second box') }}</ol>
+<a class="btn small" href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">{{ icon('ext') }}Open your apps</a></div>
+
+{% elif screen == 'google-api' %}
+<div class="task"><h1>Turn on YouTube</h1>
+{% if yt_error and yt_plain %}<p class="note warn">{{ yt_plain }}</p>{% endif %}
+<p class="sub">Sign in with the Google account you use for YouTube Music.</p>
+<div class="actions">{{ ext('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'Open Google') }}
+{% if yt_error %}<form method="post" action="/setup/ytm-check"><button class="btn" data-next>{{ icon('sync') }}Test again</button></form>{% else %}{{ next('google-consent', 'It’s on') }}{% endif %}</div></div>
+<div class="mirror"><p>console.cloud.google.com</p><ol>
+{{ field('First time here? Google asks for a project', press='Create project', note='Any name works') }}
+{{ field('On “YouTube Data API v3”', press='Enable') }}</ol></div>
+
+{% elif screen == 'google-consent' %}
+<div class="task"><h1>Name your Google app</h1>
+<p class="sub">Google shows this name when you sign in. Press Get started and fill in four short parts.</p>
+<div class="actions">{{ ext('https://console.cloud.google.com/auth/overview', 'Open Google') }}{{ next('google-publish', 'I created it') }}</div></div>
+<div class="mirror"><p>Google Auth Platform</p><ol>
+{{ field('App name', 'Music sync') }}{{ field('User support email', note='Pick yours') }}
+{{ field('Audience', note='External') }}{{ field('Contact information', note='Your email') }}
+{{ field('Agree to the policy, then', press='Create') }}</ol></div>
+
+{% elif screen == 'google-publish' %}
+<div class="task"><h1>Publish it</h1>
+<p class="sub">Without this, Google signs you out every 7 days. It isn’t listed anywhere, and you can ignore anything about verification.</p>
+<div class="actions">{{ ext('https://console.cloud.google.com/auth/audience', 'Open Google') }}{{ next('google-client', 'It says In production') }}</div></div>
+<div class="mirror"><p>Google Auth Platform › Audience</p><ol>
+{{ field('Publishing status: Testing', press='Publish app') }}{{ field('In the box that opens', press='Confirm') }}</ol></div>
+
+{% elif screen == 'google-client' %}
+<div class="task"><h1>Create its keys</h1>
+<p class="sub">Google shows the secret only once, so paste both here before closing its window.</p>
+<div class="actions">{{ ext('https://console.cloud.google.com/auth/clients/create', 'Open Google') }}</div>
+{{ keys('/setup/ytm-app', '….apps.googleusercontent.com', 'Check keys') }}</div>
+<div class="mirror"><p>Google Auth Platform › Create client</p><ol>
+{{ field('Application type', 'TVs and Limited Input devices', 'Other types are refused') }}{{ field('Name', 'Music sync') }}
+{{ field('Then', press='Create') }}{{ field('In the box that opens', note='Copy the Client ID and the Client secret') }}</ol></div>
+
+{% elif screen == 'google-code' %}
+<div class="task">{% if pend and not code_over %}<h1>Enter this code</h1>
+<p class="sub">Open Google, type the code, and allow access to your YouTube Music account.</p>
+<p class="code" aria-label="Code {{ pend.user_code }}">{{ pend.user_code }}</p>
+<div class="actions"><a class="btn main" href="{{ pend.verification_url }}" target="_blank" rel="noopener" data-copy-too="{{ pend.user_code }}">{{ icon('ext') }}Copy code and open Google</a></div>
+<p class="polling" data-poll="{{ pend.interval or 5 }}" role="status">{{ icon('sync') }}<span>Waiting for Google. This page moves on by itself.</span></p>
+<noscript><form method="post" action="/setup/ytm-finish"><button class="btn">{{ icon('check') }}I approved it</button></form></noscript>
+{{ alert() }}
+{% else %}<h1>{{ 'Get a new code' if pend else 'Try the connection again' if st.ytm else 'Sign in to Google' }}</h1>
+{{ alert() }}{% if pend.error == 'access_denied' %}<p class="note bad">Access wasn’t allowed on Google’s page.</p>{% elif st.ytm and yt_error %}<p class="note bad">{{ yt_plain or 'YouTube refused a test call.' }}<small class="raw">{{ yt_error }}</small></p>{% endif %}
+<p class="sub">{{ 'The last code ran out.' if pend and pend.error != 'access_denied' else 'You get a short code to type on Google’s page.' }}</p>
+<div class="actions">{% if st.ytm %}<form method="post" action="/setup/ytm-check"><button class="btn main">{{ icon('sync') }}Test again</button></form>{% endif %}
+<form method="post" action="/setup/ytm-start"><button class="btn {{ 'main' if not st.ytm }}">{{ icon('key') }}Get a code</button></form></div>{% endif %}
+<details class="alt"><summary class="btn small">{{ icon('key') }}Use other keys</summary><p class="muted">Saved: <code>{{ st.ytm_id_masked }}</code></p>{{ next('google-client', 'Change keys') }}</details></div>
+<div class="mirror"><p>google.com/device</p><ol>
+{{ field('Type the code, then', press='Continue') }}
+{{ field('“Google hasn’t verified this app”', note='That’s the app you just made. Press Advanced, then Go to Music sync') }}
+{{ field('Manage your YouTube account', press='Allow') }}</ol></div>
+
+{% elif screen == 'first-sync' %}
+{% set s = preview.summary|fromjson if preview and preview.summary else {} %}
+<div class="task wide">
+{% if is_running %}<h1>{{ 'Looking at both libraries' if prog.dry else 'Syncing' }}</h1><p class="sub">{{ 'Nothing changes yet. You can close this page and come back.' if prog.dry else 'You can close this page.' }}</p>{% include "_progress.html" %}
+{% elif preview and preview.status == 'ok' and s.get('spotify_likes') is not none %}
+{% set to_yt, to_sp = (s.get('liked_on_ytm') or 0) + (s.get('added_to_ytm_playlists') or 0), (s.get('liked_on_spotify') or 0) + (s.get('added_to_spotify_playlists') or 0) %}
+<h1>{{ 'Here’s your first sync' if to_yt + to_sp else 'Already in step' }}</h1>
+<div class="plan">
+{% for svc, name, likes, songs in (('yt', 'YouTube Music', s.get('liked_on_ytm') or 0, s.get('added_to_ytm_playlists') or 0), ('sp', 'Spotify', s.get('liked_on_spotify') or 0, s.get('added_to_spotify_playlists') or 0)) %}
+<div><small><span class="svc {{ svc }}"></span>To {{ name }}</small><b>{{ '{:,}'.format(likes + songs) }}</b><small>{{ likes|n('like') }}, {{ songs|n('playlist song') }}</small></div>{% endfor %}</div>
+<p class="sub">Only adds. {% if s.get('ytm_days') and s.ytm_days > 1 %}YouTube allows about 150 changes a day, so it takes about {{ s.ytm_days }} days, on its own.{% elif s.get('ytm_to_search') or s.get('spotify_to_search') %}{{ '{:,}'.format((s.get('ytm_to_search') or 0) + (s.get('spotify_to_search') or 0)) }} more songs still have to be looked up.{% endif %}{% set unsure = (s.get('likes_review') or 0) + (s.get('playlist_review') or 0) %}{% if unsure %} {{ unsure|n('song') }} will wait for you to check.{% endif %}</p>
+<form method="post" action="/sync" class="actions"><input type="hidden" name="next" value="/setup/done"><button class="btn main" name="dry" value="0">{{ icon('sync') }}Start syncing</button><a class="btn" href="/runs/{{ preview.id }}">{{ icon('eye') }}See every change</a></form>
+{% else %}<h1>Both connected</h1>
+{% if preview %}<p class="note bad">{% set why = (preview.error or '').strip().split('\n')[0] or (s.notes[0] if s.get('notes') else '') %}{{ why|plain or 'The preview stopped.' }}<small class="raw">{{ why }}</small></p>{% endif %}
+<p class="sub">Next, a preview: what would be added on each side. Nothing changes until you say so.</p>
+<form method="post" action="/sync" class="actions"><input type="hidden" name="next" value="/setup/first-sync"><button class="btn main" name="dry" value="1">{{ icon('eye') }}{{ 'Preview again' if preview else 'Preview my first sync' }}</button></form>{% endif %}
 </div>
-</section>
-{% else %}
-<section class="panel" id="browser">
-<div class="ph"><h2><span class="svc yt"></span>Browser sign-in</h2>
-{% if st.headers and st.headers_check and st.headers_check.ok %}<span class="tag ok">{{ icon('check') }}On</span>{% elif st.headers %}<span class="tag bad">Needs attention</span>{% else %}<span class="tag">Optional</span>{% endif %}</div>
-<div class="pb"><small>Adds what you play on YouTube Music to Stats.</small>
-{% if st.headers and st.headers_check and not st.headers_check.ok %}<p class="note bad">{{ 'Signed out: paste a fresh sign-in.' if st.headers_check.expired else st.headers_check.error }}</p>{% endif %}
-{% if st.headers %}<div class="actions"><form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="headers"><button class="btn danger">{{ icon('x') }}Remove sign-in</button></form></div>{% endif %}
-</div>
-<details class="pb"><summary class="btn small">{{ icon('key') }}{{ 'Replace sign-in' if st.headers else 'Add browser sign-in' }}</summary>
-<ol class="steps">
-<li><div class="body"><span class="t">Open a private window</span>
-<small>On a computer, Chrome or Edge (Incognito) or Firefox (Private). Sign in to YouTube Music there.</small>
-<div class="actions">{{ ext('https://music.youtube.com', 'Open music.youtube.com') }}</div></div></li>
-<li><div class="body"><span class="t">Open the Network panel</span>
-<small>Press F12 (Mac: ⌥⌘I), pick Network, type this in the filter, then click Library on the page:</small>{{ copy('browse') }}</div></li>
-<li><div class="body"><span class="t">Copy the request headers</span>
-<small>Click a <b>POST</b> request named <code>browse</code>. Chrome / Edge: right-click it › Copy › Copy request headers. Firefox: Headers tab › Request Headers › Raw on › select all, copy.</small></div></li>
-<li><div class="body"><span class="t">Paste them here</span>
-<form method="post" action="/setup/ytm-headers" class="form">
-<label>Request headers<textarea name="headers" rows="6" required autocomplete="off" spellcheck="false" placeholder="accept: */*&#10;authorization: SAPISIDHASH …&#10;cookie: …&#10;x-goog-authuser: 0"></textarea></label>
-<button class="btn main">{{ icon('link') }}Save and test</button></form>
-<small>Tested before saving. Kept only on this server.</small></div></li>
-<li><div class="body"><span class="t">Close the private window</span>
-<small>Close it without signing out. Signing out ends this sign-in too.</small></div></li>
-</ol></details>
-</section>
-{% endif %}
+{% if newest %}<section class="under"><div class="head"><h2>Found in your library</h2></div>{{ shelf(newest) }}</section>{% endif %}
 
-<!-- ============================== how it works ============================== -->
-<section class="panel" id="how">
-<div class="ph"><h2>How sync works</h2></div>
-<ol class="steps">
-<li><div class="body"><span class="t">Reads both libraries</span>
-<small>Likes and playlists on Spotify and YouTube Music. Daily at {{ sync_at() }}, or when you press Sync.</small></div></li>
-<li><div class="body"><span class="t">Matches each song</span>
-<small>By title, artist and length. A match is remembered, so a song is looked up once. Unsure ones wait in Review.</small></div></li>
-<li><div class="body"><span class="t">Adds what’s missing</span>
-<small>Likes, songs in paired playlists, and new private playlists. Never removes or unlikes anything.</small></div></li>
-</ol>
-<ul class="rows plain">
-<li><span class="grow"><b><span class="svc sp"></span>Spotify</b><small>Spotify’s own API. About 575 new songs looked up a day (Spotify’s limit); songs it already knows are matched without a lookup.</small></span></li>
-{% if st.relay %}<li><span class="grow"><b><span class="svc yt"></span>YouTube Music, through your Mac</b><small>This server sends its YouTube Music requests over a private tunnel to your Mac mini, which adds your sign-in and passes them on. Your YouTube sign-in stays on the Mac and is kept fresh every 10 minutes. No daily limit.</small></span></li>
-<li><span class="grow"><b>Backup route</b><small>When the Mac is off or signed out, YouTube’s official API takes over: about 150 changes a day. If the sign-in drops, Home says so; press Sign in on my Mac and sign in in the window that opens there.</small></span></li>
-{% else %}<li><span class="grow"><b><span class="svc yt"></span>YouTube Music</b><small>YouTube’s official API: about 150 changes a day, so a big library takes a few days.</small></span></li>{% endif %}
-</ul>
-</section>
-</div>
-
-{% if mcp %}
-<section class="panel" id="claude">
-<div class="ph"><h2>{{ icon('link') }}Claude</h2>
-{% if apps %}<span class="tag ok">{{ icon('check') }}{{ apps|length }} connected</span>{% else %}<span class="tag">Optional</span>{% endif %}</div>
-<div class="pb"><small>Let Claude search, like and add songs and read your stats. In Claude: Settings › Connectors › Add custom connector. You sign in with this site’s password.</small>
-{{ copy(mcp_url) }}
-{% if st.spotify and not sp_playback %}<p class="note warn">To let Claude play and pause, sign in to Spotify once more.</p>
-<div class="actions"><a class="btn" href="/auth/spotify">{{ icon('link') }}Sign in to Spotify again</a></div>{% endif %}
-</div>
-<details class="pb"><summary class="btn small">{{ icon('note') }}Claude Code</summary>{{ copy('claude mcp add --transport http musicsync ' ~ mcp_url) }}</details>
-</section>
+{% elif screen == 'done' %}
+<div class="task wide"><h1>You’re all set</h1>
+<p class="sub">{{ 'The first sync is running. ' if is_running }}From now on it syncs every day at {{ sync_at() }}, as long as this app is running.</p>
+<div class="actions"><a class="btn main" href="/">{{ icon('home') }}Open Home</a><a class="btn" href="/stats">{{ icon('chart') }}See your stats</a></div>
+<section class="under"><div class="head"><h2>Extras, whenever you like</h2></div><ul class="rows links">
+{% if mcp %}<li><a href="/settings#claude"><span class="mark">{{ icon('claude') }}</span><span class="grow"><b>Ask Claude</b><small>Search, like and ask about your music</small></span>{{ icon('chev') }}</a></li>{% endif %}
+<li><a href="/settings#youtube"><span class="mark">{{ icon('note') }}</span><span class="grow"><b>{{ 'Fast YouTube Music' if RELAY else 'YouTube Music plays' }}</b><small>{{ 'No daily limit, through your Mac' if RELAY else 'Count what you play there in Stats' }}</small></span>{{ icon('chev') }}</a></li></ul></section></div>
 {% endif %}
-
-{% if st.spotify_app or st.ytm_app %}
-<details class="panel"><summary class="ph"><h2>{{ icon('key') }}Saved keys</h2><span class="tw">{{ icon('chev') }}</span></summary>
-<div class="pb actions">
-{% if st.spotify_app %}<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="spotify_app"><button class="btn danger">{{ icon('x') }}Forget Spotify app keys</button></form>{% endif %}
-{% if st.ytm_app %}<form method="post" action="/setup/disconnect"><input type="hidden" name="service" value="ytm_app"><button class="btn danger">{{ icon('x') }}Forget Google client keys</button></form>{% endif %}
-</div></details>
-{% endif %}
+{% if back and screen not in ('done', 'first-sync') %}<a class="back" href="/setup/{{ back }}">{{ icon('chev') }}Back</a>{% endif %}
+</article>
 {% endblock %}
