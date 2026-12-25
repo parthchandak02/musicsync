@@ -16,12 +16,14 @@ TTL = 300     # seconds a look is kept
 PAGE = 50     # newest liked songs read
 
 _cache: dict[str, tuple[float, object]] = {}
+why: dict[str, str] = {}   # service: why the last live look could not be made
 _lock = threading.Lock()
 
 
 def clear() -> None:
     with _lock:
         _cache.clear()
+        why.clear()
 
 
 def _cached(key: str, fn):
@@ -47,11 +49,11 @@ def liked(con, service: str) -> tuple[float, list[tuple[dict, float | None]]] | 
                 return None
             at, page = _cached("sp_liked", lambda: _sp_liked(con))
         else:
-            if not _mac(con):
-                return None
             at, page = _cached("yt_liked", lambda: _yt_liked(con))
-    except Exception:  # noqa: BLE001 - the last sync's copy answers instead
+    except Exception as e:  # noqa: BLE001 - the last sync's copy answers instead
+        why[service] = _say(e)
         return None
+    why.pop(service, None)
     for t, _ in page:
         db.upsert_track(con, service, t)
     return at, page
@@ -79,13 +81,50 @@ def _with_total(items, total):
     return p
 
 
+def _say(e: Exception) -> str:
+    from .relay import SignedOut
+    if isinstance(e, SignedOut):
+        return "your Mac is signed out of YouTube Music"
+    return str(e)[:120] or type(e).__name__
+
+
+def _official_ok(con) -> bool:
+    """The official API as the fallback: a page costs 1-2 of the day's units; never near the limit."""
+    return bool(db.get(con, "ytm_auth")) and ytm.quota_left(con) > 500
+
+
 def _yt_liked(con):
-    c = ytm.headers_client(con)
-    if c is None:
-        raise RuntimeError("not signed in")
-    j = c.get_liked_songs(limit=PAGE) or {}
-    songs = [(n, None) for n in (ytm.norm(t) for t in (j.get("tracks") or [])[:PAGE]) if n]
-    return _with_total(songs, j.get("trackCount"))
+    if _mac(con):
+        try:
+            c = ytm.headers_client(con)
+            j = c.get_liked_songs(limit=PAGE) or {}
+            songs = [(n, None) for n in (ytm.norm(t) for t in (j.get("tracks") or [])[:PAGE]) if n]
+            return _with_total(songs, j.get("trackCount"))
+        except Exception:  # noqa: BLE001 - the official API answers instead, if it can
+            if not _official_ok(con):
+                raise
+    elif not _official_ok(con):
+        raise RuntimeError("your Mac is offline or signed out")
+    return _yt_liked_official(con)
+
+
+def _yt_liked_official(con):
+    """Newest liked videos through the official API, with the date each was liked (2 units at most)."""
+    from datetime import datetime
+    y = ytm.YTM(con, allow_search=False)
+    try:
+        j = y.api.call("GET", "playlistItems", ytm.LIST, {"part": "snippet,contentDetails", "playlistId": ytm.LIKED,
+                                                          "maxResults": PAGE})
+        when = {}
+        for it in j.get("items", []):
+            vid = (it.get("contentDetails") or {}).get("videoId")
+            at = (it.get("snippet") or {}).get("publishedAt")
+            if vid and vid not in when:
+                when[vid] = datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp() if at else None
+        songs = [(t, when[t["id"]]) for t in y._details(list(when))]
+        return _with_total(songs, (j.get("pageInfo") or {}).get("totalResults"))
+    finally:
+        y.close()
 
 
 def playlists(con, service: str) -> tuple[float, list[dict]] | None:
@@ -95,10 +134,9 @@ def playlists(con, service: str) -> tuple[float, list[dict]] | None:
             if not db.get(con, "spotify_token"):
                 return None
             return _cached("sp_lists", lambda: _sp_lists(con))
-        if not _mac(con):
-            return None
         return _cached("yt_lists", lambda: _yt_lists(con))
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        why[service] = _say(e)
         return None
 
 
@@ -116,9 +154,24 @@ def _sp_lists(con):
 
 
 def _yt_lists(con):
+    if _mac(con):
+        try:
+            return _yt_lists_mac(con)
+        except Exception:  # noqa: BLE001
+            if not _official_ok(con):
+                raise
+    elif not _official_ok(con):
+        raise RuntimeError("your Mac is offline or signed out")
+    y = ytm.YTM(con, allow_search=False)
+    try:   # 1 unit per 50 playlists
+        return [{"id": p["id"], "name": p["snippet"]["title"], "songs": (p.get("contentDetails") or {}).get("itemCount"),
+                 "owned": True} for p in y.api.pages("playlists", {"part": "snippet,contentDetails", "mine": "true"})]
+    finally:
+        y.close()
+
+
+def _yt_lists_mac(con):
     c = ytm.headers_client(con)
-    if c is None:
-        raise RuntimeError("not signed in")
     owned = {r["service_id"]: bool(r["owned"]) for r in con.execute("SELECT service_id, owned FROM playlists WHERE service='ytm'")}
     out = []
     for p in c.get_library_playlists(limit=None) or []:

@@ -315,9 +315,7 @@ def _live(at) -> str:
 
 
 def _why_not_live(con, service) -> str:
-    if service == "ytm" and not mac_ok(con):
-        return " (your Mac is offline or signed out, so YouTube Music could not be checked live)"
-    return " (the live check did not answer)"
+    return f" (not checked live: {fresh.why.get(service) or 'the live check did not answer'})"
 
 
 # --- cross-service ------------------------------------------------------------------------------
@@ -613,9 +611,10 @@ def _liked_now(con, service) -> dict:
     at, page = live
     ids = {t["id"] for t, _ in page}
     have = {t["id"]: a for t, a in known}
-    whole = len(page) < fresh.PAGE   # the live page is the whole list
+    whole = len(page) < fresh.PAGE and service == "spotify"   # the live page is the whole list
     dated = [a for _, a in page if a]
-    oldest = min(dated) if dated and len(dated) == len(page) else None   # Spotify dates every like
+    # Spotify dates every like. (YouTube's two routes list slightly different likes: no unlikes guessed there.)
+    oldest = min(dated) if service == "spotify" and dated and len(dated) == len(page) else None
     gone, rest = [], []
     for t, a in known:
         if t["id"] in ids:

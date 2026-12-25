@@ -245,7 +245,7 @@ def test_liked_merges_the_live_page_and_says_when(m, monkeypatch):
     lib = m.library_summary()
     assert lib["liked_songs"]["spotify"] == 2 and lib["liked_as_of"]["spotify"].startswith("checked live")
     y = m.ytm_liked()   # no live look for YouTube Music: the last sync's copy, and why
-    assert [x["id"] for x in y["songs"]] == ["v1"] and "Mac" in y["as_of"]
+    assert [x["id"] for x in y["songs"]] == ["v1"] and "not checked live" in y["as_of"]
 
 
 def test_playlists_live_with_the_sync_copy_as_fallback(m, monkeypatch):

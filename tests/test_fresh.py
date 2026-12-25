@@ -66,3 +66,28 @@ def test_ytm_lists_through_the_mac(f, monkeypatch):
         at, lists = f.playlists(con, "ytm")
     assert lists == [{"id": "PLa", "name": "Road", "songs": 1204, "owned": True},
                      {"id": "PLb", "name": "New", "songs": None, "owned": None}]
+
+
+def test_ytm_liked_falls_back_to_the_official_api_when_the_mac_is_signed_out(f, monkeypatch):
+    from musicsync import db, relay, ytm
+
+    class C:
+        def get_liked_songs(self, limit=None): raise relay.SignedOut("YouTube answered as signed out")
+
+    class Api:
+        def call(self, method, path, cost, params):
+            assert path == "playlistItems" and params["maxResults"] == 50
+            return {"pageInfo": {"totalResults": 3825}, "items": [
+                {"contentDetails": {"videoId": "v1"}, "snippet": {"publishedAt": "2026-12-25T11:13:00Z"}}]}
+        def close(self): pass
+    monkeypatch.setattr(relay, "configured", lambda: True)
+    monkeypatch.setattr(relay, "signed_in", lambda con: True)
+    monkeypatch.setattr(ytm, "headers_client", lambda con: C())
+    monkeypatch.setattr(ytm, "DataAPI", lambda con: Api())
+    monkeypatch.setattr(ytm.YTM, "_details", lambda self, ids: [{"id": i, "title": "T", "artists": ["A"]} for i in ids])
+    with db.db() as con:
+        assert f.liked(con, "ytm") is None and "signed out" in f.why["ytm"]   # no Google sign-in: nothing to fall back on
+        db.put(con, "ytm_auth", {"kind": "oauth", "token": {}})
+        f.clear()
+        at, page = f.liked(con, "ytm")
+    assert page.total == 3825 and page[0][0]["id"] == "v1" and page[0][1] > 0 and "ytm" not in f.why
