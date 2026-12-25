@@ -336,3 +336,16 @@ def test_stats_window_follows_the_range(app):
     assert "biggest month" in whole and "5 Spotify likes you made yourself" in whole
     for r in ("short_term", "medium_term", "long_term"):   # the library itself never changes with the range
         assert "5 songs you like" in text(c.get(f"/stats?range={r}").text)
+
+
+# --- Home and the run pages say what is true and where to go ----------------------------------
+def test_home_explains_unequal_likes_and_an_old_preview_points_to_the_latest_sync(app):
+    c, m = app
+    connect_both(m.db)
+    old = add_run(m.db, dry=1, summary={"spotify_likes": 9, "ytm_likes": 5, "liked_on_ytm": 4})
+    html = c.get(f"/runs/{old}").text
+    assert "Start syncing" in html and "A sync has run since" not in html
+    new = add_run(m.db, summary={"spotify_likes": 9, "ytm_likes": 7, "likes_none": 2})
+    assert "2 likes have no match on the other side" in c.get("/").text
+    html = c.get(f"/runs/{old}").text
+    assert "A sync has run since" in html and f'href="/runs/{new}"' in html and "Sync now" not in html

@@ -113,6 +113,9 @@ document.addEventListener("submit", async (e) => {
     }, 180);
   }
 });
+document.addEventListener("click", (e) => {   // a tap anywhere on a match picks it
+  if (!e.target.closest("button")) e.target.closest(".picks > li")?.querySelector("button").click();
+});
 const find = document.querySelector("[data-find]");
 if (find) {
   find.hidden = false;

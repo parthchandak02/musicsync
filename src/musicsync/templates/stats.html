@@ -39,6 +39,7 @@
 {% if charts.released %}<section class="chapter"><div class="head"><h3 class="say">{{ say.released or 'When your music came out' }}</h3><p class="muted">Every song you like, by release year</p></div>
 {{ columns(charts.released, 'Released', 'Album dates from Spotify, so reissues count as newer.') }}</section>{% endif %}
 
+{% if heard.n and (h.years or charts.released) %}<div class="era"><h2>Lately</h2><p class="muted">What you played, on both services</p></div>{% endif %}
 <section class="chapter"><div class="head"><h2>{{ say.heard or 'Your listening' }}</h2>{% if heard.since %}<p class="since">{% if heard.since.spotify %}<span><span class="key sp"></span>Spotify since {{ heard.since.spotify }}</span>{% endif %}{% if heard.since.ytm %}<span><span class="key yt"></span>YouTube Music since {{ heard.since.ytm }}</span>{% endif %}</p>{% endif %}</div>
 {% if heard.n %}
 {% if heard.week.before is not none %}<p class="lead">{% if heard.week.only %}{{ 'Spotify' if heard.week.only == 'spotify' else 'YouTube Music' }}: {{ heard.week.fair }}, against {{ heard.week.before }} in the 7 before.{% else %}{{ heard.week.before }} in the 7 before.{% endif %}</p>{% endif %}

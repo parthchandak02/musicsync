@@ -5,7 +5,8 @@
 <section class="hero">
 <div class="say">
 {% set why = (failed.error or '').strip().split('\n')[0] if state == 'failed' else '' %}{% set fix = why|fix if why else none %}
-<h1>{% if state == 'failed' %}<span class="mark bad">{{ icon('x') }}</span>{% endif %}{{ {'running': 'Previewing' if prog and prog.dry else 'Syncing', 'connect': 'Finish connecting', 'first': 'Ready for your first sync', 'failed': 'The last sync stopped', 'waiting': 'Catching up', 'ok': 'In step'}[state] }}</h1>
+{% if state == 'failed' %}<span class="mark bad">{{ icon('x') }}</span>{% endif %}
+<h1>{{ {'running': 'Previewing' if prog and prog.dry else 'Syncing', 'connect': 'Finish connecting', 'first': 'Ready for your first sync', 'failed': 'The last sync stopped', 'waiting': 'Catching up', 'ok': 'In step'}[state] }}</h1>
 {% if state == 'connect' %}
 <ul class="states">
 <li><span class="svc sp"></span><b>Spotify</b><span>{{ st.spotify.name if st.spotify else 'Not connected' }}</span></li>
@@ -20,7 +21,7 @@
 {% if likes or not first %}<ul class="states">
 <li><span class="svc sp"></span><b>{{ '{:,}'.format(likes.get('spotify', 0)) if likes or not first else '–' }}</b><span>Spotify likes</span></li>
 <li><span class="svc yt"></span><b>{{ '{:,}'.format(likes.get('ytm', 0)) if likes or not first else '–' }}</b><span>YouTube likes</span></li>
-<li><b>{{ links }}</b><span>{{ 'playlist' if links == 1 else 'playlists' }} syncing</span></li></ul>{% endif %}
+<li><b>{{ links }}</b><span>{{ 'playlist' if links == 1 else 'playlists' }}</span></li></ul>{% if unmatched and state in ('ok', 'waiting') %}<p class="muted">{{ unmatched|n('like') }} {{ 'has' if unmatched == 1 else 'have' }} no match on the other side.</p>{% endif %}{% endif %}
 {% if not is_running %}<form method="post" action="/sync" class="actions">{% if fix %}<a class="btn main" href="{{ fix.to }}"{% if fix.to.startswith('http') %} target="_blank" rel="noopener"{% endif %}>{{ icon('ext' if fix.to.startswith('http') else 'arrow') }}{{ fix.text }}</a>{% endif %}
 {% if state == 'first' %}<button class="btn main" name="dry" value="1">{{ icon('eye') }}Preview sync</button><button class="btn" name="dry" value="0">{{ icon('sync') }}Sync now</button>
 {% else %}<button class="btn{{ '' if fix else ' main' }}" name="dry" value="0">{{ icon('sync') }}{{ 'Try again' if state == 'failed' else 'Sync now' }}</button>{% if not fix %}<button class="btn" name="dry" value="1">{{ icon('eye') }}Preview</button>{% endif %}{% endif %}</form>{% endif %}

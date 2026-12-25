@@ -301,10 +301,12 @@ def home(msg: str = ""):
         top = (db.get(con, "top_medium_term") or {}).get("artists", [])[:6]   # what Stats last read; never asked from here
         newest = newest_likes(con, 12)
     real = next((r for r in runs if not r["dry_run"] and r["status"] != "running"), None)
+    unmatched = next((s["likes_none"] for r in runs if not r["dry_run"] and r["status"] == "ok"
+                      and "likes_none" in (s := json.loads(r["summary"] or "{}"))), 0)
     connected = bool(st["spotify"]) and st["ytm_ok"]
     state = ("running" if prog else "connect" if not connected else "first" if not last and not (real and real["status"] == "error")
              else "failed" if real and real["status"] == "error" else "waiting" if wait else "ok")
-    return page("home.html", st=st, runs=runs, likes=likes, links=links, wait=wait, is_running=bool(prog), prog=prog, mac=mac,
+    return page("home.html", st=st, runs=runs, likes=likes, links=links, unmatched=unmatched, wait=wait, is_running=bool(prog), prog=prog, mac=mac,
                 soon=st["spotify_until"] if st["spotify_until"] and st["spotify_until"] - time.time() < 14 * 86400 else None, first=not last, last=last, state=state, failed=real, connected=connected, top=top, newest=newest, msg=msg, nav="home")
 
 
@@ -400,6 +402,7 @@ def run_page(run_id: int):
         plan = db.get(con, "playlist_plan") or {}
         latest = con.execute("SELECT MAX(id) FROM sync_runs WHERE kind='sync'").fetchone()[0]
         wait = waiting(con) if run_id == latest else []
+        later = con.execute("SELECT MAX(id) FROM sync_runs WHERE kind='sync' AND dry_run=0 AND status='ok'").fetchone()[0] or 0
         in_setup, connected = not guide.synced(con), all(jobs.connected(con))
     likes: dict[str, list] = {"spotify": [], "ytm": []}
     lists: dict[tuple, dict] = {}
@@ -428,7 +431,7 @@ def run_page(run_id: int):
         lists[(name, "ytm")] = {"name": name, "to": "ytm", "created": False, "paired": False, "songs": [], "pending": n}
     groups = sorted(lists.values(), key=lambda g: (-len(g["songs"]) - g.get("pending", 0), g["name"].lower()))
     prog = _prog()
-    return page("run.html", newest=run_id == latest and connected and not prog, in_setup=in_setup, run=dict(run), likes=likes, lists=groups, wait=wait, prog=prog,
+    return page("run.html", newest=run_id == latest and connected and not prog, in_setup=in_setup, outdated=later if later > run_id else None, run=dict(run), likes=likes, lists=groups, wait=wait, prog=prog,
                 is_running=bool(prog) and prog["run_id"] == run_id, nav="home")
 
 

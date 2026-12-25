@@ -103,9 +103,12 @@ with db.db() as con:
     if mode != "preview":
         con.execute("INSERT INTO sync_runs (kind, dry_run, started, finished, status, error) VALUES ('sync',0,?,?,'error','SpotifyError: 403 Active premium subscription required')", (now - 97200, now - 97190))
         if mode != "failed":
-            con.execute("INSERT INTO sync_runs (kind, dry_run, started, finished, status, summary) VALUES ('sync',0,?,?,'ok',?)",
-                (now - 7500, now - 7300, json.dumps({"spotify_likes": 621, "ytm_likes": 574, "liked_on_ytm": 12, "liked_on_spotify": 3,
-                                                     "added_to_ytm_playlists": 7, "playlists_synced": 14, "likes_review": 3, "notes": []})))
+            cur = con.execute("INSERT INTO sync_runs (kind, dry_run, started, finished, status, summary) VALUES ('sync',0,?,?,'ok',?)",
+                (now - 7500, now - 7300, json.dumps({"spotify_likes": 628, "ytm_likes": 572, "likes_none": 53, "liked_on_ytm": 12, "liked_on_spotify": 3,
+                                                     "added_to_ytm_playlists": 7, "playlists_synced": 11, "likes_review": 3, "notes": []})))
+            for i in range(22):
+                con.execute(act.replace(",0)", ",1)"), (cur.lastrowid, "playlist_add" if i > 14 else "like", "ytm" if i > 2 else "spotify", "likes", f"x{i}",
+                                                        ("Road trip\t" if i > 14 else "") + song()))
     if "relay" in sys.argv:   # serve with MUSICSYNC_RELAY_URL / _TOKEN set to see the Mac route
         db.put(con, "ytm_relay", {"online": True, "signin": "signed_in", "at": now, "keepalive_at": now - 300, "last_request": now - 120})
     if "running" in sys.argv:   # a sync in progress, for the live line

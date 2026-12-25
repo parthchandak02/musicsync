@@ -16,6 +16,7 @@
 {% if newest and run.kind != 'plays' and (run.dry_run or run.status=='error') %}<div class="actions">
 {% if fix %}<a class="btn main" href="{{ fix.to }}"{% if fix.to.startswith('http') %} target="_blank" rel="noopener"{% endif %}>{{ icon('ext' if fix.to.startswith('http') else 'arrow') }}{{ fix.text }}</a>{% endif %}
 {% if fix or run.status=='error' or n_likes or n_songs %}<form method="post" action="/sync"><input type="hidden" name="next" value="{{ '/setup/done' if go_on else '/' }}"><button class="btn{{ '' if fix else ' main' }}" name="dry" value="{{ 1 if run.dry_run and run.status=='error' else 0 }}">{{ icon('sync') }}{{ 'Try again' if run.status=='error' else 'Start syncing' if go_on else 'Sync now' }}</button></form>{% endif %}</div>
+{% elif outdated and run.dry_run and run.status=='ok' %}<p class="note">A sync has run since this preview, so the list below is old.</p><div class="actions"><a class="btn main" href="/runs/{{ outdated }}">{{ icon('arrow') }}See the latest sync</a></div>
 {% elif run.status=='ok' and unsure and to_check() %}<div class="actions"><a class="btn" href="/library/check">{{ icon('flag') }}{{ to_check()|n('song') }} to check</a></div>{% endif %}
 {% if run.status=='running' and is_running %}{% include "_progress.html" %}{% endif %}</div>
 {% if '\n' in (run.error or '') %}<details class="fold"><summary><h2>Details</h2>{{ icon('chev') }}</summary><pre class="err">{{ run.error }}</pre></details>{% endif %}
@@ -40,6 +41,6 @@
 {% if run.status == 'ok' and run.kind != 'plays' and s.get('spotify_likes') is not none %}<section><div class="head"><h2>In all</h2></div><dl class="tiles">
 <div><dt><span class="svc sp"></span>Spotify likes</dt><dd>{{ '{:,}'.format(s.spotify_likes) }}</dd></div>
 {% if s.get('ytm_likes') is not none %}<div><dt><span class="svc yt"></span>YouTube likes</dt><dd>{{ '{:,}'.format(s.ytm_likes) }}</dd></div>{% endif %}
-{% for label, v in (('Playlists', s.get('playlists_synced')), ('To check', unsure), ("Not found", missing), ('Look up later', left_over)) %}{% if v %}<div><dt>{{ label }}</dt><dd>{{ '{:,}'.format(v) }}</dd></div>{% endif %}{% endfor %}
+{% for label, v in (('Playlists', s.get('playlists_synced')), ('To check then' if run.dry_run else 'To check', unsure), ("Not found", missing), ('Look up later', left_over)) %}{% if v %}<div><dt>{{ label }}</dt><dd>{{ '{:,}'.format(v) }}</dd></div>{% endif %}{% endfor %}
 </dl></section>{% endif %}
 {% endblock %}

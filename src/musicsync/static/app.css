@@ -208,7 +208,7 @@ section > .fold { margin-bottom: 8px; }
 /* ---------- home ---------- */
 .hero { display: grid; gap: 32px; align-items: center; }
 .say { display: grid; gap: 20px; justify-items: start; min-width: 0; }
-h1 > .mark { margin-right: 14px; vertical-align: middle; }
+.chapter > .head { flex-direction: column; align-items: flex-start; }
 .fan { display: none; grid-template-columns: repeat(12, 1fr); align-items: center; width: min(100%, 300px); }
 .fan .art { grid-row: 1; box-shadow: var(--shade); }
 .fan .art:nth-child(1) { grid-column: 1 / 8; z-index: 3; }
@@ -273,7 +273,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
 .rv-src h2 { font-size: 24px; margin: 2px 0 4px; }
 .rv-ask { display: flex; align-items: center; gap: 8px; margin: 20px 0 4px; font-weight: 600; }
 
-.picks .btn::after { content: ""; position: absolute; inset: 0; }   /* the whole row picks it */
+.picks > li { cursor: pointer; }   /* the whole row picks it (app.js) */
 .picks .tag { align-self: flex-start; margin-top: 4px; }
 .gap { white-space: nowrap; }
 
